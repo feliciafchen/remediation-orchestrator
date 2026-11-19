@@ -66,7 +66,6 @@ func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
 		mutate func(*nico.Instance)
 	}{
 		{"no Machine relation", func(n *nico.Instance) { n.Machine = nil }},
-		{"no serial", func(n *nico.Instance) { n.Machine.SerialNumber = "" }},
 		{"no machine ID", func(n *nico.Instance) { n.Machine.ID = "" }},
 		{"no instance ID", func(n *nico.Instance) { n.ID = "" }},
 		{"no overlay IP", func(n *nico.Instance) { n.Interfaces = nil }},
@@ -108,17 +107,18 @@ func TestProjectClaimedNodePromotesContractLabels(t *testing.T) {
 	if got.ExternalValidationRequestID != "req-1" || got.ExternalValidationHoldID != "hold-node-1" {
 		t.Fatalf("projection = %+v, want the validation claim labels promoted to trimmed fields", got)
 	}
-	if got.Serial != "S1" || got.MachineID != "m-S1" || got.InstanceID != "i-S1" || got.DataHall != "dh7" || got.OverlayIP.String() != "10.0.0.1" {
-		t.Fatalf("projection = %+v, want identity from the instance and the listing hall stamped", got)
+	if got.MachineID != "m-S1" || got.InstanceID != "i-S1" || got.DataHall != "dh7" || got.OverlayIP.String() != "10.0.0.1" {
+		t.Fatalf("projection = %+v, want live identity from the instance and the listing hall stamped", got)
 	}
-	if got.Hostname != "" {
-		t.Fatalf("hostname = %q, want empty: hostnames come from the registry, never the label", got.Hostname)
+	if got.Hostname != "" || got.Serial != "" {
+		t.Fatalf("hostname = %q, serial = %q, want both empty: identity comes from the registry, never from NICo", got.Hostname, got.Serial)
 	}
 }
 
-// Hostnames come from the registry row for each serial; a serial without a
-// current row is dropped, and the hostname label is never trusted.
-func TestClaimedNodesResolveHostnamesFromRegistry(t *testing.T) {
+// Hostname and serial come from the registry row joined by NICo machine ID; a
+// machine ID without a current row is dropped, and no NICo field is trusted
+// for identity.
+func TestClaimedNodesResolveIdentityFromRegistry(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithCategories("node-1", "S1", nil)
 	registry.AddNodeWithCategories("node-renamed", "S2", nil) // label says node-2
@@ -140,6 +140,27 @@ func TestClaimedNodesResolveHostnamesFromRegistry(t *testing.T) {
 	}
 	if len(claimed) != 2 || claimed[0].Hostname != "node-1" || claimed[1].Hostname != "node-renamed" {
 		t.Fatalf("claimed = %+v, want registry hostnames node-1 and node-renamed", claimed)
+	}
+	if claimed[0].Serial != "S1" || claimed[1].Serial != "S2" {
+		t.Fatalf("claimed = %+v, want registry serials S1 and S2", claimed)
+	}
+}
+
+// Two current registry rows carrying one NICo machine ID make every lookup
+// ambiguous, so the listing fails instead of guessing.
+func TestClaimedNodesRejectsAmbiguousRegistryIdentity(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
+	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
+	claims := &mockNicoProvider{
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
+		nodes: map[string][]*nico.Instance{"dh1": {claimedInstance("S1", "node-1")}},
+	}
+	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
+
+	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("claimedNodes error = %v, want the ambiguous-identity error", err)
 	}
 }
 
@@ -170,10 +191,10 @@ func TestClaimedNodesEmptyStatusKeepsEveryStatus(t *testing.T) {
 	}
 }
 
-// Two instances reporting one serial both resolve to one registry hostname, so
-// through the full listing the pair is dropped by the hostname rule; the rest
-// survive.
-func TestClaimedNodesDropsInstancesSharingASerial(t *testing.T) {
+// Two instances reporting one machine both resolve to one registry row, so
+// through the full listing the pair is dropped by the duplicate rules; the
+// rest survive.
+func TestClaimedNodesDropsInstancesSharingAMachine(t *testing.T) {
 	second := claimedInstance("S1", "node-1")
 	second.ID = "i-S1-second"
 	claims := &mockNicoProvider{
@@ -193,17 +214,17 @@ func TestClaimedNodesDropsInstancesSharingASerial(t *testing.T) {
 	}
 }
 
-// The serial rule is a backstop for claims whose hostnames differ; the registry
-// join cannot produce that today, so it is exercised directly.
-func TestDropDuplicateClaimsDropsSharedSerialWithDistinctHostnames(t *testing.T) {
+// The machine-ID rule is a backstop for claims whose hostnames differ; the
+// registry join cannot produce that today, so it is exercised directly.
+func TestDropDuplicateClaimsDropsSharedMachineIDWithDistinctHostnames(t *testing.T) {
 	m := &Module{logger: slogt.New(t)}
 	kept := m.dropDuplicateClaims([]ClaimedNode{
-		{Serial: "S1", Hostname: "node-1", InstanceID: "i-1"},
-		{Serial: "S1", Hostname: "node-1b", InstanceID: "i-2"},
-		{Serial: "S3", Hostname: "node-3", InstanceID: "i-3"},
+		{MachineID: "m-1", Hostname: "node-1", InstanceID: "i-1"},
+		{MachineID: "m-1", Hostname: "node-1b", InstanceID: "i-2"},
+		{MachineID: "m-3", Hostname: "node-3", InstanceID: "i-3"},
 	})
-	if len(kept) != 1 || kept[0].Serial != "S3" {
-		t.Fatalf("kept = %+v, want only S3", kept)
+	if len(kept) != 1 || kept[0].MachineID != "m-3" {
+		t.Fatalf("kept = %+v, want only m-3", kept)
 	}
 }
 
@@ -233,10 +254,11 @@ func TestClaimedNodesRequiresNodeRegistry(t *testing.T) {
 }
 
 // dsxModule builds a claim-scoped module whose registry mirrors the provider's
-// claims: one current row per (serial, hostname-label) pair, since production
-// hostnames come from the registry joined on serial. The hostname for each
-// row is recovered from the fixture's "req-<hostname>" request label, since
-// claimedNode encodes it there and instances carry no hostname label.
+// claims: one current row per (serial, hostname-label) pair carrying the
+// machine's nico identifier, since production identity comes from the registry
+// joined on NICo machine ID. The hostname for each row is recovered from the
+// fixture's "req-<hostname>" request label, since claimedNode encodes it there
+// and instances carry no hostname label.
 func dsxModule(t *testing.T, provider *mockNicoProvider) *Module {
 	t.Helper()
 	registry := newMockNodeRegistryProvider()
@@ -402,8 +424,10 @@ func TestFetchCandidateNodesByCategoryScopesToClaims(t *testing.T) {
 	}
 }
 
-// Explicitly named nodes on a claim-scoped deployment resolve from the claim
-// labels across halls — no registry — and an unclaimed name fails loudly.
+// Explicitly named nodes on a claim-scoped deployment resolve through the node
+// registry first and must map to a claimed NICo machine ID; a name the
+// registry does not know, a row without a nico identifier, and a known but
+// unclaimed machine all fail loudly.
 func TestFetchCandidateNodesByHostnamesResolvesFromClaims(t *testing.T) {
 	claims := &mockNicoProvider{
 		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}, {Name: "dh2", RESTEnabled: true}},
@@ -412,7 +436,11 @@ func TestFetchCandidateNodesByHostnamesResolvesFromClaims(t *testing.T) {
 			"dh2": {claimedInstance("S2", "node-2")},
 		},
 	}
-	sta := &screentestActivities{module: dsxModule(t, claims)}
+	module := dsxModule(t, claims)
+	registry := module.nodeRegistryProvider.(*mockNodeRegistryProvider)
+	registry.AddNodeWithCategories("node-8", "S8", nil)     // known but never claimed
+	registry.AddNodeWithIdentifier("node-9", "S9", "", nil) // no nico identifier
+	sta := &screentestActivities{module: module}
 
 	result, err := sta.fetchCandidateNodesByHostnames(context.Background(), &NodeSelectionConfig{ExplicitNodes: []string{"node-1", "node-2"}})
 	if err != nil {
@@ -422,9 +450,11 @@ func TestFetchCandidateNodesByHostnamesResolvesFromClaims(t *testing.T) {
 		t.Fatalf("nodes = %v, want both claimed nodes", result.Nodes)
 	}
 
-	_, err = sta.fetchCandidateNodesByHostnames(context.Background(), &NodeSelectionConfig{ExplicitNodes: []string{"node-1", "node-7"}})
-	if err == nil || !strings.Contains(err.Error(), "not in the validated claimed set") || !strings.Contains(err.Error(), "node-7") {
-		t.Fatalf("error = %v, want node-7 named as not claimed", err)
+	for _, unusable := range []string{"node-7", "node-8", "node-9"} {
+		_, err = sta.fetchCandidateNodesByHostnames(context.Background(), &NodeSelectionConfig{ExplicitNodes: []string{"node-1", unusable}})
+		if err == nil || !strings.Contains(err.Error(), "not in the validated claimed set") || !strings.Contains(err.Error(), unusable) {
+			t.Fatalf("error = %v, want %s named as unusable", err, unusable)
+		}
 	}
 }
 

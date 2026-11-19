@@ -44,7 +44,7 @@ External-validation request ID from the claim workflow's label
 ## hostname
 
 <StarlarkMember signature="screentest.ClaimedNode.hostname" type="string">
-Hostname from the node registry row for this serial
+Hostname from the node registry row for this machine
 </StarlarkMember>
 
 ## instance_id
@@ -56,7 +56,7 @@ NICo instance UUID
 ## machine_id
 
 <StarlarkMember signature="screentest.ClaimedNode.machine_id" type="string">
-NICo machine ID
+NICo machine ID (node registry join key)
 </StarlarkMember>
 
 ## overlay_ip
@@ -68,7 +68,7 @@ Overlay IP the machine is reachable on while claimed
 ## serial
 
 <StarlarkMember signature="screentest.ClaimedNode.serial" type="string">
-Hardware serial number (node registry join key)
+Merge serial from the node registry row (its datacenter\_node\_id)
 </StarlarkMember>
 
 ## status

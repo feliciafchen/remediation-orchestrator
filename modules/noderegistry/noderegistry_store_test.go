@@ -545,6 +545,39 @@ func TestListNodesWithPagination(t *testing.T) {
 			expected: expectedResult{total: 1, nodes: []*DatacenterNode{nodes[0]}},
 		},
 		{
+			name: "System identifier filter - exact match",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "slurm",
+					ExactSystemNodeIDs: []string{"slurm-node1", "slurm-node9"},
+				},
+			},
+			expected: expectedResult{total: 1, nodes: []*DatacenterNode{nodes[0]}},
+		},
+		{
+			name: "System identifier filter - other system matches nothing",
+			args: listNodesWithPaginationArgs{
+				Page:     1,
+				PageSize: 10,
+				SystemIdentifierFilter: SystemIdentifierFilter{
+					SystemName:         "nico",
+					ExactSystemNodeIDs: []string{"slurm-node1"},
+				},
+			},
+			expected: expectedResult{total: 0},
+		},
+		{
+			name: "System identifier filter - no IDs is a no-op",
+			args: listNodesWithPaginationArgs{
+				Page:                   1,
+				PageSize:               20,
+				SystemIdentifierFilter: SystemIdentifierFilter{SystemName: "slurm"},
+			},
+			expected: expectedResult{total: 10},
+		},
+		{
 			name: "Basic pagination - page 1",
 			args: listNodesWithPaginationArgs{
 				Page:     1,

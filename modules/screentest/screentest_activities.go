@@ -712,34 +712,41 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 		return nil, invalidNodeSelectionError("categories not allowed for node selection: %s", strings.Join(ignoredCats, ", "))
 	}
 
-	// On a claim-scoped deployment the serials claimed across every hall are
-	// pushed down into the registry query, so the intersection happens in SQL
-	// and the cap applies to the joined result rather than the
+	// On a claim-scoped deployment the NICo machine IDs claimed across every
+	// hall are pushed down into the registry query, so the intersection
+	// happens in SQL and the cap applies to the joined result rather than the
 	// datacenter-wide match count.
-	var claimedSerials []string
+	var claimedMachineIDs []string
 	if sta.module.claimScoped() {
 		claimed, claimedErr := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
 		if claimedErr != nil {
 			return nil, claimedErr
 		}
 		for _, claim := range claimed {
-			claimedSerials = append(claimedSerials, claim.Serial)
+			claimedMachineIDs = append(claimedMachineIDs, claim.MachineID)
 		}
 		// Zero claims means nothing to test; an empty filter would read as
 		// unfiltered and escape the claimed set.
-		if len(claimedSerials) == 0 {
+		if len(claimedMachineIDs) == 0 {
 			sta.module.logger.Info("screentest: no nodes are currently claimed; category selection is empty")
 			return &fetchCandidateNodesResult{}, nil
 		}
 	}
 
+	claimScopeFilter := noderegistry.SystemIdentifierFilter{}
+	if len(claimedMachineIDs) > 0 {
+		claimScopeFilter = noderegistry.SystemIdentifierFilter{
+			SystemName:         nicoIdentifierSystemName,
+			ExactSystemNodeIDs: claimedMachineIDs,
+		}
+	}
 	result, err := sta.module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		Categories:                   availableCats,
-		ExactHostnamesFilter:         nodeSelection.ExplicitNodes,
-		ExactDatacenterNodeIDsFilter: claimedSerials,
-		Page:                         1,
-		PageSize:                     nodeSelectionPageSize + 1,
-		SyncStatus:                   noderegistry.SyncStatusCurrent,
+		Categories:             availableCats,
+		ExactHostnamesFilter:   nodeSelection.ExplicitNodes,
+		SystemIdentifierFilter: claimScopeFilter,
+		Page:                   1,
+		PageSize:               nodeSelectionPageSize + 1,
+		SyncStatus:             noderegistry.SyncStatusCurrent,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch nodes from noderegistry by category: %w", err)
@@ -748,9 +755,9 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	if len(result.Nodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("category node fetch matched more than the maximum of %d nodes; narrow your category selection to proceed", nodeSelectionPageSize)
 	}
-	if claimedSerials != nil {
+	if claimedMachineIDs != nil {
 		sta.module.logger.Info("screentest: scoped category selection to the claimed set",
-			"claimed", len(claimedSerials), "selected", len(result.Nodes))
+			"claimed", len(claimedMachineIDs), "selected", len(result.Nodes))
 	}
 	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(result.Nodes)}, nil
 }

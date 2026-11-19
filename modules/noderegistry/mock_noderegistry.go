@@ -158,6 +158,23 @@ func (m *MockNodeRegistry) ListNodesWithFilters(ctx workflow.Context, args ListN
 			}
 		}
 
+		// Check system identifier filter
+		if !args.SystemIdentifierFilter.isZero() {
+			identifier := node.Identifiers[args.SystemIdentifierFilter.SystemName]
+			found := false
+			if identifier != nil {
+				for _, id := range args.SystemIdentifierFilter.ExactSystemNodeIDs {
+					if identifier.SystemNodeID == id {
+						found = true
+						break
+					}
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+
 		// Check exact hostnames filter
 		if len(args.ExactHostnamesFilter) > 0 {
 			found := false

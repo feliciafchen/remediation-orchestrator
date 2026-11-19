@@ -28,15 +28,33 @@ func (m *mockNodeRegistryProvider) AddNode(clusterID, hostname, datacenterNodeID
 	return m.AddNodeWithSync(clusterID, hostname, datacenterNodeID, noderegistry.SyncStatusCurrent)
 }
 
-// AddNodeWithCategories seeds a node with categories into the mock registry.
+// AddNodeWithCategories seeds a node with categories into the mock registry,
+// carrying the "m-<datacenterNodeID>" nico identifier claimedInstance stamps on
+// its machines, so claim fixtures join by machine ID without extra wiring.
 func (m *mockNodeRegistryProvider) AddNodeWithCategories(hostname, datacenterNodeID string, categories []string) *mockNodeRegistryProvider {
+	return m.AddNodeWithIdentifier(hostname, datacenterNodeID, "m-"+datacenterNodeID, categories)
+}
+
+// AddNodeWithIdentifier seeds a node whose nico identifier is machineID; an
+// empty machineID seeds a row with no nico identifier at all.
+func (m *mockNodeRegistryProvider) AddNodeWithIdentifier(hostname, datacenterNodeID, machineID string, categories []string) *mockNodeRegistryProvider {
 	key := "/" + hostname + "/" + datacenterNodeID
-	m.nodes[key] = &noderegistry.DatacenterNode{
+	node := &noderegistry.DatacenterNode{
 		DatacenterNodeID: datacenterNodeID,
 		Hostname:         hostname,
 		Categories:       categories,
 		Sync:             noderegistry.SyncInfo{Status: noderegistry.SyncStatusCurrent},
 	}
+	if machineID != "" {
+		node.Identifiers = map[string]*noderegistry.SystemNodeIdentifier{
+			nicoIdentifierSystemName: {
+				DatacenterNodeID: datacenterNodeID,
+				SystemName:       nicoIdentifierSystemName,
+				SystemNodeID:     machineID,
+			},
+		}
+	}
+	m.nodes[key] = node
 	m.nodesOrderedKeys = append(m.nodesOrderedKeys, key)
 	sort.Strings(m.nodesOrderedKeys)
 	return m
@@ -135,6 +153,10 @@ func (m *mockNodeRegistryProvider) ListNodesWithFiltersCtx(ctx context.Context, 
 	for _, id := range args.ExactDatacenterNodeIDsFilter {
 		nodeIDSet[id] = struct{}{}
 	}
+	systemNodeIDSet := make(map[string]struct{})
+	for _, id := range args.SystemIdentifierFilter.ExactSystemNodeIDs {
+		systemNodeIDSet[id] = struct{}{}
+	}
 	keys := make([]string, 0, len(m.nodes))
 	for k := range m.nodes {
 		keys = append(keys, k)
@@ -155,6 +177,15 @@ func (m *mockNodeRegistryProvider) ListNodesWithFiltersCtx(ctx context.Context, 
 		}
 		if len(nodeIDSet) > 0 {
 			if _, ok := nodeIDSet[node.DatacenterNodeID]; !ok {
+				continue
+			}
+		}
+		if len(systemNodeIDSet) > 0 {
+			identifier := node.Identifiers[args.SystemIdentifierFilter.SystemName]
+			if identifier == nil {
+				continue
+			}
+			if _, ok := systemNodeIDSet[identifier.SystemNodeID]; !ok {
 				continue
 			}
 		}

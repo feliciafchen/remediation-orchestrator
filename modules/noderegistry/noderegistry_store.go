@@ -793,6 +793,10 @@ type listNodesWithPaginationArgs struct {
 	// Exact filters (from GetNodes functionality)
 	ExactDatacenterNodeIDsFilter []string
 	ExactHostnamesFilter         []string
+	// SystemIdentifierFilter restricts results to nodes carrying one of the
+	// given system node IDs under the named system. A zero value applies no
+	// identifier filtering.
+	SystemIdentifierFilter SystemIdentifierFilter
 	// ExactTags is a slice of tags to filter by. If empty, no tag filtering is applied.
 	// Nodes must have ALL specified tags to match (AND logic).
 	ExactTags []string
@@ -861,6 +865,19 @@ func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs)
 			AND system_node_id ~* @partial_system_node_id
 		)`)
 		namedArgs["partial_system_node_id"] = args.PartialSystemNodeIDFilter
+	}
+
+	if !args.SystemIdentifierFilter.isZero() {
+		whereConditions = append(whereConditions, `EXISTS (
+			SELECT 1
+			FROM datacenter_node_identifiers
+			WHERE tenant_uuid = @tenant_uuid
+			AND datacenter_node_id = n.datacenter_node_id
+			AND system_name = @identifier_system_name
+			AND system_node_id = ANY(@exact_system_node_ids)
+		)`)
+		namedArgs["identifier_system_name"] = args.SystemIdentifierFilter.SystemName
+		namedArgs["exact_system_node_ids"] = args.SystemIdentifierFilter.ExactSystemNodeIDs
 	}
 
 	// Add exact filters if provided

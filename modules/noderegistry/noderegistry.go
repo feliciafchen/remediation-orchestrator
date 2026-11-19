@@ -594,12 +594,28 @@ type ListNodesWithFiltersArgs struct {
 	ExactHostnamesFilter []string
 	// ExactDatacenterNodeIDsFilter restricts results to nodes whose datacenter_node_id is in this list (exact match). If empty, no datacenter node ID filtering is applied.
 	ExactDatacenterNodeIDsFilter []string
+	// SystemIdentifierFilter restricts results to nodes carrying one of the given
+	// system node IDs under the named system (exact match). A zero value applies
+	// no identifier filtering.
+	SystemIdentifierFilter SystemIdentifierFilter
 	// Page is the page number (1-based). Must be >= 1.
 	Page int
 	// PageSize is the number of nodes per page. Must be >= 1.
 	PageSize int
 	// Randomize determines whether to return nodes in random order instead of ordered by datacenter_node_id
 	Randomize bool
+}
+
+// SystemIdentifierFilter selects nodes by their identifier under one system,
+// e.g. system "nico" and the NICo machine IDs. Both parts must be set for the
+// filter to apply.
+type SystemIdentifierFilter struct {
+	SystemName         string
+	ExactSystemNodeIDs []string
+}
+
+func (f SystemIdentifierFilter) isZero() bool {
+	return f.SystemName == "" || len(f.ExactSystemNodeIDs) == 0
 }
 
 type ListNodesWithFiltersResult struct {
@@ -617,6 +633,7 @@ func (n *Module) ListNodesWithFilters(ctx workflow.Context, args ListNodesWithFi
 		ExactClusterIDs:              args.ClusterIDs,
 		ExactHostnamesFilter:         args.ExactHostnamesFilter,
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
 	}).Get(ctx)
 	if err != nil {
@@ -671,6 +688,7 @@ func (n *Module) ListNodesWithFiltersCtx(ctx context.Context, args ListNodesWith
 		ExactClusterIDs:              args.ClusterIDs,
 		ExactHostnamesFilter:         args.ExactHostnamesFilter,
 		ExactDatacenterNodeIDsFilter: args.ExactDatacenterNodeIDsFilter,
+		SystemIdentifierFilter:       args.SystemIdentifierFilter,
 		Randomize:                    args.Randomize,
 	})
 	if err != nil {
