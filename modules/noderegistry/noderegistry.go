@@ -614,7 +614,9 @@ type SystemIdentifierFilter struct {
 	ExactSystemNodeIDs []string
 }
 
-func (f SystemIdentifierFilter) isZero() bool {
+// Empty reports whether the filter applies no filtering. The store and every
+// mock share this predicate so they cannot drift on when the filter is active.
+func (f SystemIdentifierFilter) Empty() bool {
 	return f.SystemName == "" || len(f.ExactSystemNodeIDs) == 0
 }
 

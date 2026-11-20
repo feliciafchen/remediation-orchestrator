@@ -180,7 +180,7 @@ func (m *mockNodeRegistryProvider) ListNodesWithFiltersCtx(ctx context.Context, 
 				continue
 			}
 		}
-		if len(systemNodeIDSet) > 0 {
+		if !args.SystemIdentifierFilter.Empty() {
 			identifier := node.Identifiers[args.SystemIdentifierFilter.SystemName]
 			if identifier == nil {
 				continue

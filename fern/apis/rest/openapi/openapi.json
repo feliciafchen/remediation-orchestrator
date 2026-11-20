@@ -189,7 +189,7 @@
           "type": "array"
         },
         "data_hall": {
-          "description": "DataHall is a selection mode of its own: every node currently claimed\ninto this data hall's break-fix VPC (DSX), hostnames resolved from the\nnode registry by serial. It is mutually exclusive with every other mode.",
+          "description": "DataHall is a selection mode of its own: every node currently claimed\ninto this data hall's break-fix VPC (DSX), hostnames resolved from the\nnode registry by NICo machine ID. It is mutually exclusive with every\nother mode.",
           "type": "string"
         },
         "explicit_nodes": {

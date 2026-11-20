@@ -867,14 +867,24 @@ func nodeListFilterClause(ctx context.Context, args listNodesWithPaginationArgs)
 		namedArgs["partial_system_node_id"] = args.PartialSystemNodeIDFilter
 	}
 
-	if !args.SystemIdentifierFilter.isZero() {
+	if !args.SystemIdentifierFilter.Empty() {
+		// Identifier rows are versioned and never deleted, so only the latest
+		// version may match; an identifier the node once carried must not.
 		whereConditions = append(whereConditions, `EXISTS (
 			SELECT 1
-			FROM datacenter_node_identifiers
-			WHERE tenant_uuid = @tenant_uuid
-			AND datacenter_node_id = n.datacenter_node_id
-			AND system_name = @identifier_system_name
-			AND system_node_id = ANY(@exact_system_node_ids)
+			FROM datacenter_node_identifiers i
+			WHERE i.tenant_uuid = @tenant_uuid
+			AND i.datacenter_node_id = n.datacenter_node_id
+			AND i.system_name = @identifier_system_name
+			AND i.system_node_id = ANY(@exact_system_node_ids)
+			AND NOT EXISTS (
+				SELECT 1
+				FROM datacenter_node_identifiers newer
+				WHERE newer.tenant_uuid = i.tenant_uuid
+				AND newer.datacenter_node_id = i.datacenter_node_id
+				AND newer.system_name = i.system_name
+				AND newer.version > i.version
+			)
 		)`)
 		namedArgs["identifier_system_name"] = args.SystemIdentifierFilter.SystemName
 		namedArgs["exact_system_node_ids"] = args.SystemIdentifierFilter.ExactSystemNodeIDs

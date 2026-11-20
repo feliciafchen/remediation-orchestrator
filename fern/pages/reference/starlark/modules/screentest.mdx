@@ -561,7 +561,7 @@ Get a validator for a given script and workflow
 ## list_claimed_nodes
 
 <StarlarkMember signature="screentest.list_claimed_nodes(data_hall?, status?)">
-List the validated claimed nodes screening may use: Ready instances with the external-validation claim labels, hostname resolved from the node registry by serial, and the overlay IP the machine is reachable on while claimed. The screening pipeline uses this to map selected hostnames to overlay IPs (and serials) at connect time. Example: r = screentest.list\_claimed\_nodes(); ip\_by\_host = \{n.hostname: n.overlay\_ip for n in r.nodes\}
+List the validated claimed nodes screening may use: Ready instances with the external-validation claim labels, hostname and serial resolved from the node registry by NICo machine ID, and the overlay IP the machine is reachable on while claimed. The screening pipeline uses this to map selected hostnames to overlay IPs (and serials) at connect time. Example: r = screentest.list\_claimed\_nodes(); ip\_by\_host = \{n.hostname: n.overlay\_ip for n in r.nodes\}
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="data_hall" type="string" optional>Limit the listing to one data hall; empty sweeps every configured hall.</StarlarkParam>

@@ -186,9 +186,11 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 // resolveClaimedNodeIdentity joins each claim to the node registry by NICo
 // machine ID and fills Hostname and Serial from the registry row — the
 // registry is the only identity source. A machine ID with no current row is
-// dropped with a warning; two current rows carrying one machine ID fail the
-// listing, because the identity is ambiguous and every selection would be
-// suspect.
+// dropped with a warning. Two current rows carrying one machine ID make that
+// machine's identity ambiguous, so its claims are dropped with a warning and
+// the rest of the listing survives, matching dropDuplicateClaims. The listing
+// only fails when the page cannot hold every matched row, because then an
+// ambiguity could hide past the cut.
 func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
 	if m.nodeRegistryProvider == nil {
 		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
@@ -196,13 +198,18 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 	if len(claims) == 0 {
 		return claims, nil
 	}
+	machineIDSet := make(map[string]struct{}, len(claims))
 	machineIDs := make([]string, 0, len(claims))
 	for _, claim := range claims {
+		if _, ok := machineIDSet[claim.MachineID]; ok {
+			continue
+		}
+		machineIDSet[claim.MachineID] = struct{}{}
 		machineIDs = append(machineIDs, claim.MachineID)
 	}
-	// One row past the input count: the populators record one nico identifier
-	// per machine, but that invariant lives in another system, so detect a
-	// second row rather than silently truncating the join.
+	// One row past the distinct-ID count: the populators record one nico
+	// identifier per machine, but that invariant lives in another system, so
+	// leave room to see a second row rather than silently truncating the join.
 	result, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
 		SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
 			SystemName:         nicoIdentifierSystemName,
@@ -215,7 +222,13 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 	if err != nil {
 		return nil, fmt.Errorf("resolve claimed-node identity from the node registry: %w", err)
 	}
+	// Total counts every matched row, unpaged. A truncated page could hide an
+	// ambiguous second row, so refuse to attribute identities from it.
+	if result.Total > len(result.Nodes) {
+		return nil, fmt.Errorf("node registry matched %d current rows for %d distinct NICo machine IDs; the one-row-per-machine invariant is broken", result.Total, len(machineIDs))
+	}
 	rowByMachineID := make(map[string]*noderegistry.DatacenterNode, len(result.Nodes))
+	ambiguous := make(map[string]struct{})
 	for _, row := range result.Nodes {
 		identifier := row.Identifiers[nicoIdentifierSystemName]
 		if identifier == nil {
@@ -224,13 +237,20 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 			return nil, fmt.Errorf("node registry row %q matched the nico identifier filter without a nico identifier", row.DatacenterNodeID)
 		}
 		if other, ok := rowByMachineID[identifier.SystemNodeID]; ok {
-			return nil, fmt.Errorf("node registry rows %q and %q both carry NICo machine ID %q; the identity is ambiguous",
-				other.DatacenterNodeID, row.DatacenterNodeID, identifier.SystemNodeID)
+			m.logger.Warn("screentest: node registry rows share one NICo machine ID; dropping its claims as ambiguous",
+				"machine_id", identifier.SystemNodeID, "datacenter_node_id", row.DatacenterNodeID, "other_datacenter_node_id", other.DatacenterNodeID)
+			ambiguous[identifier.SystemNodeID] = struct{}{}
+			continue
 		}
 		rowByMachineID[identifier.SystemNodeID] = row
 	}
 	resolved := make([]ClaimedNode, 0, len(claims))
 	for _, claim := range claims {
+		if _, ok := ambiguous[claim.MachineID]; ok {
+			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID maps to two current node registry rows",
+				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
+			continue
+		}
 		row, ok := rowByMachineID[claim.MachineID]
 		if !ok {
 			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID has no current node registry row",
@@ -275,7 +295,7 @@ func (m *Module) dropDuplicateClaims(claims []ClaimedNode) []ClaimedNode {
 }
 
 // fetchCandidateNodesByDataHall selects every node currently claimed into
-// the hall, hostnames resolved from the node registry by serial.
+// the hall, hostnames resolved from the node registry by NICo machine ID.
 func (sta *screentestActivities) fetchCandidateNodesByDataHall(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
 	claimed, err := sta.module.getClaimedNodes(ctx, nodeSelection.DataHall, nico.InstanceStatusReady)
 	if err != nil {
@@ -314,6 +334,9 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 		seen[hostname] = struct{}{}
 		requested = append(requested, hostname)
 	}
+	if len(requested) == 0 {
+		return &fetchCandidateNodesResult{}, nil
+	}
 	// One row past the input count, to notice a hostname with two current rows
 	// instead of silently truncating the lookup.
 	rows, err := module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
@@ -324,6 +347,11 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 	})
 	if err != nil {
 		return nil, fmt.Errorf("resolve explicit nodes from the node registry: %w", err)
+	}
+	// A truncated page could hide a hostname's second current row, so refuse
+	// to attribute identities from it.
+	if rows.Total > len(rows.Nodes) {
+		return nil, invalidNodeSelectionError("node registry returned %d current rows for %d requested hostnames; at least one name is ambiguous", rows.Total, len(requested))
 	}
 	rowsByHostname := make(map[string]int, len(rows.Nodes))
 	machineIDByHostname := make(map[string]string, len(rows.Nodes))

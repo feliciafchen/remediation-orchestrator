@@ -209,7 +209,8 @@ type NodeSelectionConfig struct {
 
 	// DataHall is a selection mode of its own: every node currently claimed
 	// into this data hall's break-fix VPC (DSX), hostnames resolved from the
-	// node registry by serial. It is mutually exclusive with every other mode.
+	// node registry by NICo machine ID. It is mutually exclusive with every
+	// other mode.
 	DataHall string `json:"data_hall"`
 }
 

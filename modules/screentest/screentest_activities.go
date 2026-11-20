@@ -733,20 +733,18 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 		}
 	}
 
-	claimScopeFilter := noderegistry.SystemIdentifierFilter{}
-	if len(claimedMachineIDs) > 0 {
-		claimScopeFilter = noderegistry.SystemIdentifierFilter{
+	// With no claimed IDs the filter is empty and applies no filtering, which
+	// is what a deployment without claim scoping wants.
+	result, err := sta.module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
+		Categories:           availableCats,
+		ExactHostnamesFilter: nodeSelection.ExplicitNodes,
+		SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
 			SystemName:         nicoIdentifierSystemName,
 			ExactSystemNodeIDs: claimedMachineIDs,
-		}
-	}
-	result, err := sta.module.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		Categories:             availableCats,
-		ExactHostnamesFilter:   nodeSelection.ExplicitNodes,
-		SystemIdentifierFilter: claimScopeFilter,
-		Page:                   1,
-		PageSize:               nodeSelectionPageSize + 1,
-		SyncStatus:             noderegistry.SyncStatusCurrent,
+		},
+		Page:       1,
+		PageSize:   nodeSelectionPageSize + 1,
+		SyncStatus: noderegistry.SyncStatusCurrent,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch nodes from noderegistry by category: %w", err)
@@ -780,11 +778,10 @@ func dedupeHostnames(nodes []*noderegistry.DatacenterNode) []string {
 }
 
 // fetchCandidateNodesByHostnames resolves an explicit hostname list. On a
-// claim-scoped deployment the names resolve against the validated claimed
-// set, whose hostnames come from the node registry joined on each claim's
-// serial; elsewhere every hostname must resolve to a current registry node.
-// Either way an unmatched name fails loudly rather than silently testing a
-// subset.
+// claim-scoped deployment the names resolve through the node registry and
+// must map to a claimed NICo machine ID; elsewhere every hostname must
+// resolve to a current registry node. Either way an unmatched name fails
+// loudly rather than silently testing a subset.
 func (sta *screentestActivities) fetchCandidateNodesByHostnames(ctx context.Context, nodeSelection *NodeSelectionConfig) (*fetchCandidateNodesResult, error) {
 	if len(nodeSelection.ExplicitNodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("too many explicit nodes (%d requested, maximum %d)", len(nodeSelection.ExplicitNodes), nodeSelectionPageSize)

@@ -159,7 +159,7 @@ func (m *MockNodeRegistry) ListNodesWithFilters(ctx workflow.Context, args ListN
 		}
 
 		// Check system identifier filter
-		if !args.SystemIdentifierFilter.isZero() {
+		if !args.SystemIdentifierFilter.Empty() {
 			identifier := node.Identifiers[args.SystemIdentifierFilter.SystemName]
 			found := false
 			if identifier != nil {

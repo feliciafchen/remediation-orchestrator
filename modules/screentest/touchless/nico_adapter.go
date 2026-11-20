@@ -119,8 +119,8 @@ func (p *nicoPopulation) load(ctx workflow.Context) error {
 }
 
 // nicoIdentity implements NodeRegistryCapability from the claim itself: the
-// claimed instance carries the hardware serial that is the registry's node
-// identity, so a hostname resolves without a registry read, and one outside
+// claimed-node listing already filled each claim's serial from its registry
+// row, so a hostname resolves without another registry read, and one outside
 // the pipeline's population is unregistered by absence
 type nicoIdentity struct {
 	population *nicoPopulation

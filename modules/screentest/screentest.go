@@ -1801,7 +1801,8 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		),
 		"list_claimed_nodes": scriptrt.MakeStarFn(
 			"List the validated claimed nodes screening may use: Ready instances with the "+
-				"external-validation claim labels, hostname resolved from the node registry by serial, "+
+				"external-validation claim labels, hostname and serial resolved from the node registry "+
+				"by NICo machine ID, "+
 				"and the overlay IP the machine is reachable on while claimed. The screening pipeline "+
 				"uses this to map selected hostnames to overlay IPs (and serials) at connect time. "+
 				"Example: r = screentest.list_claimed_nodes(); "+

@@ -146,21 +146,51 @@ func TestClaimedNodesResolveIdentityFromRegistry(t *testing.T) {
 	}
 }
 
-// Two current registry rows carrying one NICo machine ID make every lookup
-// ambiguous, so the listing fails instead of guessing.
-func TestClaimedNodesRejectsAmbiguousRegistryIdentity(t *testing.T) {
+// Two current registry rows carrying one NICo machine ID make that machine's
+// identity ambiguous, so its claims are dropped and the rest survive.
+func TestClaimedNodesDropsAmbiguousRegistryIdentity(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
 	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
+	registry.AddNodeWithCategories("node-2", "S2", nil)
 	claims := &mockNicoProvider{
 		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
-		nodes: map[string][]*nico.Instance{"dh1": {claimedInstance("S1", "node-1")}},
+		nodes: map[string][]*nico.Instance{"dh1": {
+			claimedInstance("S1", "node-1"),
+			claimedInstance("S2", "node-2"),
+		}},
+	}
+	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Hostname != "node-2" {
+		t.Fatalf("claimed = %+v, want only node-2; the ambiguous machine is dropped", claimed)
+	}
+}
+
+// A page that cannot hold every matched row could hide an ambiguity past the
+// cut, so the listing fails instead of attributing identities from it.
+func TestClaimedNodesRejectsTruncatedRegistryJoin(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
+	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
+	registry.AddNodeWithIdentifier("node-2", "S2", "m-S2", nil)
+	registry.AddNodeWithIdentifier("node-2-swapped", "S2B", "m-S2", nil)
+	claims := &mockNicoProvider{
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
+		nodes: map[string][]*nico.Instance{"dh1": {
+			claimedInstance("S1", "node-1"),
+			claimedInstance("S2", "node-2"),
+		}},
 	}
 	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
 
 	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
-	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
-		t.Fatalf("claimedNodes error = %v, want the ambiguous-identity error", err)
+	if err == nil || !strings.Contains(err.Error(), "one-row-per-machine") {
+		t.Fatalf("claimedNodes error = %v, want the broken-invariant error", err)
 	}
 }
 
