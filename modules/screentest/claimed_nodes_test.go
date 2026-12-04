@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/neilotoole/slogt"
+	"go.temporal.io/sdk/workflow"
 
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/nico"
 	"github.com/dsx-ai-factory/remediation-orchestrator/modules/slurm"
@@ -26,6 +27,7 @@ type mockNicoProvider struct {
 	err         error
 	gotHalls    []string
 	gotStatuses []string
+	claim       mockNicoClaimCalls
 }
 
 func (m *mockNicoProvider) DataHallContexts() []*nico.DataHallContext {
@@ -39,6 +41,31 @@ func (m *mockNicoProvider) ListInstancesCtx(_ context.Context, dataHall, status 
 		return nil, m.err
 	}
 	return m.nodes[dataHall], nil
+}
+
+// The claim-workflow entries are per-test overridable so claim tests can
+// script NICo behavior; tests that never claim leave them nil.
+type mockNicoClaimCalls struct {
+	ensureVPC func(nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error)
+	resolveOS func(string) (*nico.OperatingSystem, error)
+	create    func(nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error)
+	get       func(nico.GetInstanceArgs) (*nico.GetInstanceResult, error)
+}
+
+func (m *mockNicoProvider) EnsureTenantOperationsVPC(_ workflow.Context, args nico.EnsureTenantOperationsVPCArgs) (*nico.EnsureTenantOperationsVPCResult, error) {
+	return m.claim.ensureVPC(args)
+}
+
+func (m *mockNicoProvider) ResolveScreeningOperatingSystem(_ workflow.Context, dataHall string) (*nico.OperatingSystem, error) {
+	return m.claim.resolveOS(dataHall)
+}
+
+func (m *mockNicoProvider) CreateRepairInstance(_ workflow.Context, args nico.CreateRepairInstanceArgs) (*nico.CreateRepairInstanceResult, error) {
+	return m.claim.create(args)
+}
+
+func (m *mockNicoProvider) GetInstance(_ workflow.Context, args nico.GetInstanceArgs) (*nico.GetInstanceResult, error) {
+	return m.claim.get(args)
 }
 
 func claimedInstance(serial, hostname string) *nico.Instance {

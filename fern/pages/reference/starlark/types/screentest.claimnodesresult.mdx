@@ -1,0 +1,36 @@
+---
+title: "screentest.ClaimNodesResult"
+---
+
+{/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */}
+
+import { StarlarkMember } from "../../../../components/StarlarkMember";
+
+Result of screentest.claim_nodes()
+
+## Members
+
+- [failed](#failed)
+- [nodes](#nodes)
+- [succeeded](#succeeded)
+
+## failed
+
+<StarlarkMember signature="screentest.ClaimNodesResult.failed" type="int">
+Machines whose claim failed
+</StarlarkMember>
+
+## nodes
+
+<StarlarkMember signature="screentest.ClaimNodesResult.nodes" type="list[any]">
+Per-machine claim outcomes, in input order
+</StarlarkMember>
+
+## succeeded
+
+<StarlarkMember signature="screentest.ClaimNodesResult.succeeded" type="int">
+Machines claimed (or launched when wait=False)
+</StarlarkMember>

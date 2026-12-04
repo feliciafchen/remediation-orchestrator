@@ -49,9 +49,13 @@ type RepairInstanceDeleteRequest struct {
 }
 
 type CreateRepairInstanceArgs struct {
-	MachineID         string            `json:"machine_id"`
-	TenantID          string            `json:"tenant_id"`
-	VPCID             string            `json:"vpc_id"`
+	MachineID string `json:"machine_id"`
+	TenantID  string `json:"tenant_id"`
+	VPCID     string `json:"vpc_id"`
+	// Name overrides the instance name. Empty keeps the repair default of
+	// "maestro-repair-<machine_id>"; the screening claim workflow passes its
+	// own prefix so claims and repairs stay tellable apart in NICo.
+	Name              string            `json:"name,omitempty"`
 	OperatingSystemID string            `json:"operating_system_id,omitempty"`
 	IPXEScript        string            `json:"ipxe_script,omitempty"`
 	SubnetID          string            `json:"subnet_id,omitempty"`
@@ -136,7 +140,7 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 		return repairInstanceCreateError(err)
 	}
 	request := RepairInstanceCreateRequest{
-		Name:                  "maestro-repair-" + args.MachineID,
+		Name:                  repairInstanceName(args),
 		TenantID:              args.TenantID,
 		VPCID:                 args.VPCID,
 		MachineID:             args.MachineID,
@@ -164,6 +168,15 @@ func (a *activities) CreateRepairInstanceActivity(ctx context.Context, args Crea
 	}
 	activity.GetLogger(ctx).Info("nico.create_repair_instance: ok", "cluster", entry.cluster, "machine_id", args.MachineID, "instance_id", instance.ID)
 	return repairInstanceCreateSuccess(entry, instance), nil
+}
+
+// repairInstanceName applies the repair default; adoption matching keys on
+// the name, so both create and reconcile must derive it the same way.
+func repairInstanceName(args CreateRepairInstanceArgs) string {
+	if args.Name != "" {
+		return args.Name
+	}
+	return "maestro-repair-" + args.MachineID
 }
 
 func matchingRepairInstance(machine *Machine, request RepairInstanceCreateRequest) *Instance {
