@@ -717,6 +717,7 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	// happens in SQL and the cap applies to the joined result rather than the
 	// datacenter-wide match count.
 	var claimedMachineIDs []string
+	claimedHostnameByMachineID := map[string]string{}
 	if sta.module.claimScoped() {
 		claimed, claimedErr := sta.module.getClaimedNodes(ctx, "", nico.InstanceStatusReady)
 		if claimedErr != nil {
@@ -724,6 +725,7 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 		}
 		for _, claim := range claimed {
 			claimedMachineIDs = append(claimedMachineIDs, claim.MachineID)
+			claimedHostnameByMachineID[claim.MachineID] = claim.Hostname
 		}
 		// Zero claims means nothing to test; an empty filter would read as
 		// unfiltered and escape the claimed set.
@@ -755,38 +757,32 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	}
 	nodes := result.Nodes
 	if claimedMachineIDs != nil {
-		nodes = sta.module.dropRowsSharingMachineID(nodes)
+		nodes = sta.module.keepRowsMatchingClaims(nodes, claimedHostnameByMachineID)
 		sta.module.logger.Info("screentest: scoped category selection to the claimed set",
 			"claimed", len(claimedMachineIDs), "selected", len(nodes))
 	}
 	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(nodes)}, nil
 }
 
-// dropRowsSharingMachineID removes every registry row whose NICo machine ID
-// another row also carries. The claimed-node listing already drops such
-// machines, but a second row can appear between that read and this one, and
-// one claimed machine must never select two hostnames.
-func (m *Module) dropRowsSharingMachineID(nodes []*noderegistry.DatacenterNode) []*noderegistry.DatacenterNode {
-	machineID := func(node *noderegistry.DatacenterNode) string {
+// keepRowsMatchingClaims keeps a registry row only when it is the row its
+// claim resolved to. The claimed-node listing checks every current row for a
+// machine ID before any category filter, and drops a machine with two rows.
+// A row with another hostname appeared after that check, so it is dropped.
+func (m *Module) keepRowsMatchingClaims(nodes []*noderegistry.DatacenterNode, claimedHostnameByMachineID map[string]string) []*noderegistry.DatacenterNode {
+	kept := make([]*noderegistry.DatacenterNode, 0, len(nodes))
+	for _, node := range nodes {
+		machineID := ""
 		if identifier := node.Identifiers[nicoIdentifierSystemName]; identifier != nil {
-			return identifier.SystemNodeID
+			machineID = identifier.SystemNodeID
 		}
-		return ""
-	}
-	rowsByMachineID := make(map[string]int, len(nodes))
-	for _, node := range nodes {
-		rowsByMachineID[machineID(node)]++
-	}
-	unique := make([]*noderegistry.DatacenterNode, 0, len(nodes))
-	for _, node := range nodes {
-		if id := machineID(node); rowsByMachineID[id] > 1 {
-			m.logger.Warn("screentest: dropped a category match sharing its NICo machine ID with another node registry row",
-				"machine_id", id, "hostname", node.Hostname, "datacenter_node_id", node.DatacenterNodeID)
+		if hostname, ok := claimedHostnameByMachineID[machineID]; !ok || hostname != node.Hostname {
+			m.logger.Warn("screentest: dropped a category match that is not the node registry row its claim resolved to",
+				"machine_id", machineID, "hostname", node.Hostname, "datacenter_node_id", node.DatacenterNodeID)
 			continue
 		}
-		unique = append(unique, node)
+		kept = append(kept, node)
 	}
-	return unique
+	return kept
 }
 
 // dedupeHostnames extracts hostnames from registry rows, dropping duplicates
