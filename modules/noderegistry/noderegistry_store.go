@@ -960,8 +960,17 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		FROM datacenter_nodes n
 		%s`, whereClause)
 
+	// The count and the page must come from one snapshot. Callers compare
+	// Total with the rows returned, and a sync that commits between two
+	// separate statements would make that comparison wrong.
+	tx, err := nrs.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, fmt.Errorf("failed to start read transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
 	var totalCount int
-	err = nrs.pool.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
+	err = tx.QueryRow(ctx, countQuery, namedArgs).Scan(&totalCount)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get total count: %w", err)
 	}
@@ -1025,7 +1034,7 @@ func (nrs *NodeRegistryStore) listNodesWithPagination(ctx context.Context, args 
 		) n
 		%s`, whereClause, orderClause, orderClause)
 
-	rows, err := nrs.pool.Query(ctx, query, namedArgs)
+	rows, err := tx.Query(ctx, query, namedArgs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query nodes: %w", err)
 	}

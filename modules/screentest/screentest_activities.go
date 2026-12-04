@@ -753,11 +753,40 @@ func (sta *screentestActivities) fetchCandidateNodesByCategory(ctx context.Conte
 	if len(result.Nodes) > nodeSelectionPageSize {
 		return nil, invalidNodeSelectionError("category node fetch matched more than the maximum of %d nodes; narrow your category selection to proceed", nodeSelectionPageSize)
 	}
+	nodes := result.Nodes
 	if claimedMachineIDs != nil {
+		nodes = sta.module.dropRowsSharingMachineID(nodes)
 		sta.module.logger.Info("screentest: scoped category selection to the claimed set",
-			"claimed", len(claimedMachineIDs), "selected", len(result.Nodes))
+			"claimed", len(claimedMachineIDs), "selected", len(nodes))
 	}
-	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(result.Nodes)}, nil
+	return &fetchCandidateNodesResult{Nodes: dedupeHostnames(nodes)}, nil
+}
+
+// dropRowsSharingMachineID removes every registry row whose NICo machine ID
+// another row also carries. The claimed-node listing already drops such
+// machines, but a second row can appear between that read and this one, and
+// one claimed machine must never select two hostnames.
+func (m *Module) dropRowsSharingMachineID(nodes []*noderegistry.DatacenterNode) []*noderegistry.DatacenterNode {
+	machineID := func(node *noderegistry.DatacenterNode) string {
+		if identifier := node.Identifiers[nicoIdentifierSystemName]; identifier != nil {
+			return identifier.SystemNodeID
+		}
+		return ""
+	}
+	rowsByMachineID := make(map[string]int, len(nodes))
+	for _, node := range nodes {
+		rowsByMachineID[machineID(node)]++
+	}
+	unique := make([]*noderegistry.DatacenterNode, 0, len(nodes))
+	for _, node := range nodes {
+		if id := machineID(node); rowsByMachineID[id] > 1 {
+			m.logger.Warn("screentest: dropped a category match sharing its NICo machine ID with another node registry row",
+				"machine_id", id, "hostname", node.Hostname, "datacenter_node_id", node.DatacenterNodeID)
+			continue
+		}
+		unique = append(unique, node)
+	}
+	return unique
 }
 
 // dedupeHostnames extracts hostnames from registry rows, dropping duplicates

@@ -365,9 +365,9 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 	if err != nil {
 		return nil, err
 	}
-	claimedMachineIDs := make(map[string]struct{}, len(claimed))
+	claimedHostnameByMachineID := make(map[string]string, len(claimed))
 	for _, claim := range claimed {
-		claimedMachineIDs[claim.MachineID] = struct{}{}
+		claimedHostnameByMachineID[claim.MachineID] = claim.Hostname
 	}
 	hostnames := make([]string, 0, len(requested))
 	var missing []string
@@ -377,7 +377,9 @@ func (sta *screentestActivities) resolveExplicitNodesFromClaims(ctx context.Cont
 			missing = append(missing, hostname)
 			continue
 		}
-		if _, ok := claimedMachineIDs[machineID]; !ok {
+		// The claim must name this hostname too. A registry sync between the
+		// two reads can move the hostname to a machine that is not claimed.
+		if claimedHostnameByMachineID[machineID] != hostname {
 			missing = append(missing, hostname)
 			continue
 		}
