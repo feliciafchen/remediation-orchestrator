@@ -213,25 +213,30 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 		machineIDSet[claim.MachineID] = struct{}{}
 		machineIDs = append(machineIDs, claim.MachineID)
 	}
-	// One row past the distinct-ID count: the populators record one nico
-	// identifier per machine, but that invariant lives in another system, so
-	// leave room to see a second row rather than silently truncating the join.
-	result, err := m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
-		SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
-			SystemName:         nicoIdentifierSystemName,
-			ExactSystemNodeIDs: machineIDs,
-		},
-		SyncStatus: noderegistry.SyncStatusCurrent,
-		Page:       1,
-		PageSize:   len(machineIDs) + 1,
-	})
+	listRows := func(pageSize int) (*noderegistry.ListNodesWithFiltersResult, error) {
+		return m.nodeRegistryProvider.ListNodesWithFiltersCtx(ctx, noderegistry.ListNodesWithFiltersArgs{
+			SystemIdentifierFilter: noderegistry.SystemIdentifierFilter{
+				SystemName:         nicoIdentifierSystemName,
+				ExactSystemNodeIDs: machineIDs,
+			},
+			SyncStatus: noderegistry.SyncStatusCurrent,
+			Page:       1,
+			PageSize:   pageSize,
+		})
+	}
+	// The populators record one nico identifier per machine, so one row per
+	// machine ID is the normal case. Total counts every matched row. When it
+	// is larger than the page, some machine has a second row, so read again
+	// with room for all of them. Every duplicate must be seen to drop it.
+	result, err := listRows(len(machineIDs))
+	if err == nil && result.Total > len(result.Nodes) {
+		result, err = listRows(result.Total)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve claimed-node identity from the node registry: %w", err)
 	}
-	// Total counts every matched row, unpaged. A truncated page could hide an
-	// ambiguous second row, so refuse to attribute identities from it.
 	if result.Total > len(result.Nodes) {
-		return nil, fmt.Errorf("node registry matched %d current rows for %d distinct NICo machine IDs; the one-row-per-machine invariant is broken", result.Total, len(machineIDs))
+		return nil, fmt.Errorf("node registry matched %d current rows but returned %d; refusing to resolve identity from a partial read", result.Total, len(result.Nodes))
 	}
 	rowByMachineID := make(map[string]*noderegistry.DatacenterNode, len(result.Nodes))
 	ambiguous := make(map[string]struct{})
@@ -260,6 +265,11 @@ func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []Claime
 		row, ok := rowByMachineID[claim.MachineID]
 		if !ok {
 			m.logger.Warn("screentest: skipped a claimed instance whose NICo machine ID has no current node registry row",
+				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
+			continue
+		}
+		if row.Hostname == "" {
+			m.logger.Warn("screentest: skipped a claimed instance whose node registry row has no hostname",
 				"machine_id", claim.MachineID, "instance_id", claim.InstanceID, "data_hall", claim.DataHall)
 			continue
 		}

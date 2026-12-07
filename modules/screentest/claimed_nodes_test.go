@@ -204,26 +204,57 @@ func TestClaimedNodesDropsAmbiguousRegistryIdentity(t *testing.T) {
 	}
 }
 
-// A page that cannot hold every matched row could hide an ambiguity past the
-// cut, so the listing fails instead of attributing identities from it.
-func TestClaimedNodesRejectsTruncatedRegistryJoin(t *testing.T) {
+// Two machines that each have a second registry row are both dropped, the
+// same as one such machine, and the rest of the listing survives.
+func TestClaimedNodesDropsEveryAmbiguousRegistryIdentity(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithIdentifier("node-1", "S1", "m-S1", nil)
 	registry.AddNodeWithIdentifier("node-1-swapped", "S1B", "m-S1", nil)
 	registry.AddNodeWithIdentifier("node-2", "S2", "m-S2", nil)
 	registry.AddNodeWithIdentifier("node-2-swapped", "S2B", "m-S2", nil)
+	registry.AddNodeWithCategories("node-3", "S3", nil)
 	claims := &mockNicoProvider{
 		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
 		nodes: map[string][]*nico.Instance{"dh1": {
 			claimedInstance("S1", "node-1"),
 			claimedInstance("S2", "node-2"),
+			claimedInstance("S3", "node-3"),
 		}},
 	}
 	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
 
-	_, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
-	if err == nil || !strings.Contains(err.Error(), "one-row-per-machine") {
-		t.Fatalf("claimedNodes error = %v, want the broken-invariant error", err)
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Hostname != "node-3" {
+		t.Fatalf("claimed = %+v, want only node-3; both ambiguous machines are dropped", claimed)
+	}
+}
+
+// A registry row with no hostname cannot be launched by name, so its claim is
+// dropped on its own and is not reported as sharing a name.
+func TestClaimedNodesDropsRegistryRowsWithoutHostname(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithIdentifier("", "S1", "m-S1", nil)
+	registry.AddNodeWithIdentifier("", "S2", "m-S2", nil)
+	registry.AddNodeWithCategories("node-3", "S3", nil)
+	claims := &mockNicoProvider{
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
+		nodes: map[string][]*nico.Instance{"dh1": {
+			claimedInstance("S1", "node-1"),
+			claimedInstance("S2", "node-2"),
+			claimedInstance("S3", "node-3"),
+		}},
+	}
+	m := &Module{logger: slogt.New(t), nicoProvider: claims, nodeRegistryProvider: registry, claimScopedSelectionEnabled: true}
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Hostname != "node-3" {
+		t.Fatalf("claimed = %+v, want only node-3; rows with no hostname are dropped", claimed)
 	}
 }
 
