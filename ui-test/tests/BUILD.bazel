@@ -377,6 +377,7 @@ test_suite(
         ":screen-test-topology-unavailable-ui-test",
         ":screen-test-touchless-pipeline-ui-test",
         ":screen-test-ui-test",
+        ":screen-test-v2-report-ui-test",
         ":script-blue-green-execution-ui-test",
         ":script-blue-green-ui-test",
         ":script-delete-ui-test",
@@ -540,4 +541,11 @@ ui_spec_test(
     name = "tenant-edit-rbac-ui-test",
     srcs = [":ui-test-binary"],
     spec_file = "tenant-edit-rbac.spec.ts",
+)
+
+ui_spec_test(
+    name = "screen-test-v2-report-ui-test",
+    srcs = [":ui-test-binary"],
+    data = ["//validation/schemas/2.1.0:examples"],
+    spec_file = "screen-test-v2-report.spec.ts",
 )

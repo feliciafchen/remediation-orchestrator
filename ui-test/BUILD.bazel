@@ -135,6 +135,7 @@ go_library(
         "screen-test-test-results.spec.ts.go",
         "screen-test-topology-unavailable.spec.ts.go",
         "screen-test-touchless-pipeline.spec.ts.go",
+        "screen-test-v2-report.spec.ts.go",
         "script.spec.ts.go",
         "script-blue-green.spec.ts.go",
         "script-blue-green-execution.spec.ts.go",
@@ -163,6 +164,8 @@ go_library(
         "//modules/screentest/pipeline",
         "//modules/screentest/results",
         "//modules/screentest/results/parser",
+        "//modules/screentest/results/parser/factory",
+        "//modules/screentest/results/parser/v2:parser",
         "//modules/slurm",
         "//modules/slurm/slurmseed",
         "//sdk/auth/authz",
@@ -187,5 +190,6 @@ go_library(
         "@io_temporal_go_sdk//client",
         "@io_temporal_go_sdk//temporal",
         "@org_golang_x_oauth2//:oauth2",
+        "@rules_go//go/runfiles",
     ],
 )

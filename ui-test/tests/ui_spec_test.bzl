@@ -81,6 +81,7 @@ def ui_spec_test(
         tags = None,
         timeout = None,
         shard_count = None,
+        data = None,
         visibility = None):
     """Generate a single test for one Playwright spec file.
 
@@ -93,6 +94,7 @@ def ui_spec_test(
         tags: Test tags. Defaults to standard UI test tags if None.
         timeout: Test timeout override (default: None, uses size-based default).
         shard_count: Number of shards (default: None).
+        data: Extra runfiles for this spec, such as its fixture documents.
         visibility: Visibility.
     """
     kwargs = {}
@@ -106,7 +108,7 @@ def ui_spec_test(
         size = size,
         flaky = flaky,
         srcs = srcs,
-        data = _DATA + NODEJS_DATA + CHROMIUM_SYSROOT_DATA,
+        data = _DATA + NODEJS_DATA + CHROMIUM_SYSROOT_DATA + (data or []),
         env = NODEJS_ENV | CHROMIUM_SYSROOT_ENV | _EXTRA_ENV | {
             # go_test sets this itself to run the binary from its package directory.
             "GO_TEST_RUN_FROM_BAZEL": "1",

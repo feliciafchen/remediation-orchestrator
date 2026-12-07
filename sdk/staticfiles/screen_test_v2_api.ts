@@ -18,17 +18,9 @@ class ReportRequestError extends Error {
     }
 }
 
-class ReportStaleError extends Error {
-    constructor() {
-        super('Its results were recorded again after this report loaded.')
-        this.name = 'ReportStaleError'
-    }
-}
-
-// Stale or missing summary evidence requires refreshing the overview.
-// Other client errors need the request or access problem fixed.
+// Missing summary evidence requires refreshing the overview. Other client
+// errors need the request or access problem fixed.
 export function failureAction(error: unknown): 'retry' | 'reload' | null {
-    if (error instanceof ReportStaleError) return 'reload'
     if (!(error instanceof ReportRequestError) || error.status >= 500)
         return 'retry'
     return error.status === 404 ? 'reload' : null
@@ -82,6 +74,5 @@ export async function readSummary(
         readReportJSON<ResultsDocument>(resultsURL(summary.summary_id), signal),
         readReportJSON<V2Analysis>(analysisURL(summary.summary_id), signal),
     ])
-    if (analysis.updated_at !== summary.updated_at) throw new ReportStaleError()
     return { results, analysis }
 }

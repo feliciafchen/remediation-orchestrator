@@ -8,14 +8,16 @@ import { createRoot } from 'react-dom/client'
 import { useAbortableFetch } from './components/useAbortableFetch'
 import { announceContentLoaded } from './fragment_target_page'
 import { formatWorkflowDuration } from './timeline_utils.js'
-import { headerFacts } from './screen_test_v2_adapter'
+import { countLabel, headerFacts } from './screen_test_v2_adapter'
 import type { HeaderFacts, Verdict } from './screen_test_v2_adapter'
 import { readOverview } from './screen_test_v2_api'
+import { ReportResults } from './screen_test_v2_results'
 import {
     SummaryNotice,
     useRequestSummaries,
     useSummaries,
 } from './screen_test_v2_summaries'
+import { useReportView } from './screen_test_v2_state'
 import type {
     ReportBootstrap,
     SummaryState,
@@ -32,10 +34,6 @@ function requireElement(id: string): HTMLElement {
     const element = document.getElementById(id)
     if (!element) throw new Error(`Report template is missing #${id}.`)
     return element
-}
-
-function countLabel(count: number, noun: string): string {
-    return `${count} ${window.maestro.pluralize(noun, count)}`
 }
 
 function nodesFact(facts: HeaderFacts): { value: string; note?: string } {
@@ -177,7 +175,7 @@ function Warnings({ warnings }: { warnings: string[] }) {
 }
 
 function failureValue(facts: HeaderFacts): string {
-    const count = facts.effectiveAttention.reduce((total, [, value]) => {
+    const count = facts.attentionByStatus.reduce((total, [, value]) => {
         return total + value
     }, facts.storedAttention)
     if (count > 0) return countLabel(count, 'test')
@@ -185,10 +183,19 @@ function failureValue(facts: HeaderFacts): string {
     return facts.recordedAttention ? 'Reported failure' : 'None'
 }
 
+// When every failure is loaded and a FAIL, a breakdown would only repeat the
+// count.
 function failureNote(facts: HeaderFacts): string {
-    const parts = facts.effectiveAttention.map(([status, count]) => {
-        return `${count} ${status}`
-    })
+    const [first] = facts.attentionByStatus
+    const allFailuresAreFail =
+        facts.storedAttention === 0 &&
+        facts.attentionByStatus.length === 1 &&
+        first?.[0] === 'FAIL'
+    const parts = allFailuresAreFail
+        ? []
+        : facts.attentionByStatus.map(([status, count]) => {
+              return `${count} ${status}`
+          })
     if (facts.unavailable > 0)
         parts.push(
             `${facts.unavailable} of ${countLabel(facts.summaryCount, 'summary')} failed to load`
@@ -252,6 +259,11 @@ function ReportHeader({
                                     overview.phases.length,
                                     'phase'
                                 )}
+                                note={
+                                    facts.failedPhases
+                                        ? `${facts.failedPhases} failed`
+                                        : undefined
+                                }
                             />
                             <SummaryFact
                                 testId="report-summary-nodes"
@@ -400,9 +412,29 @@ function focusResults(): void {
     requireElement('results-heading').focus()
 }
 
+// nve-alert's close button only dispatches close, so the page removes the
+// alert itself.
+function RejectedLinkNotice({ message }: { message: string }) {
+    const [closed, setClosed] = useState(false)
+    if (closed) return null
+    return (
+        <nve-alert
+            status="warning"
+            closable
+            data-testid="report-link-rejected"
+            onclose={function hideNotice() {
+                setClosed(true)
+            }}
+        >
+            {message}
+        </nve-alert>
+    )
+}
+
 function ReportContent({ overview }: { overview: V2Overview }) {
     const { states, request, retry } = useSummaries(overview.sources)
     useRequestSummaries(overview.sources, request)
+    const view = useReportView(overview)
     // Source documents are listed with the run's artifacts.
     const fileCount = overview.sources.length + overview.artifacts.length
     const summaryNotices = overview.sources.map((summary) => {
@@ -418,12 +450,24 @@ function ReportContent({ overview }: { overview: V2Overview }) {
             />
         )
     })
+    const resultsContent = (
+        <>
+            {summaryNotices}
+            <ReportResults overview={overview} states={states} />
+        </>
+    )
     return (
         <div nve-layout="column gap:lg">
             <ReportHeader overview={overview} states={states} />
+            {view.rejection && (
+                <RejectedLinkNotice
+                    key={view.rejection}
+                    message={view.rejection}
+                />
+            )}
             <ReportSections
                 fileCount={fileCount}
-                resultsContent={summaryNotices}
+                resultsContent={resultsContent}
             />
         </div>
     )
