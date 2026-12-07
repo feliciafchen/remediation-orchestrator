@@ -13,6 +13,7 @@ A claimed node screening may use
 
 ## Members
 
+- [claim_id](#claim_id)
 - [data_hall](#data_hall)
 - [external_validation_hold_id](#external_validation_hold_id)
 - [external_validation_request_id](#external_validation_request_id)
@@ -23,6 +24,12 @@ A claimed node screening may use
 - [serial](#serial)
 - [status](#status)
 
+## claim_id
+
+<StarlarkMember signature="screentest.ClaimedNode.claim_id" type="string">
+Screening claim ID from the claim workflow's label
+</StarlarkMember>
+
 ## data_hall
 
 <StarlarkMember signature="screentest.ClaimedNode.data_hall" type="string">
@@ -32,13 +39,13 @@ Source data hall label
 ## external_validation_hold_id
 
 <StarlarkMember signature="screentest.ClaimedNode.external_validation_hold_id" type="string">
-External-validation hold ID from the claim workflow's label
+External-validation hold ID from the claim workflow's label; empty for a manual claim
 </StarlarkMember>
 
 ## external_validation_request_id
 
 <StarlarkMember signature="screentest.ClaimedNode.external_validation_request_id" type="string">
-External-validation request ID from the claim workflow's label
+External-validation request ID from the claim workflow's label; empty for a manual claim
 </StarlarkMember>
 
 ## hostname

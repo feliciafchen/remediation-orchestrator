@@ -15,9 +15,11 @@ type ClaimedNode struct {
 	MachineID  string
 	InstanceID string
 	// OverlayIP is the zero Addr until the instance has an overlay address
-	OverlayIP                   netip.Addr
-	Status                      string
-	Hostname                    string
+	OverlayIP netip.Addr
+	Status    string
+	Hostname  string
+	ClaimID   string
+	// The request and hold IDs are both empty for a manual claim
 	ExternalValidationRequestID string
 	ExternalValidationHoldID    string
 	DataHall                    string

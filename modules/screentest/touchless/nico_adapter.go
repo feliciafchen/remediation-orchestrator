@@ -108,7 +108,7 @@ func (p *nicoPopulation) load(ctx workflow.Context) error {
 	for _, node := range claimed {
 		hostname := strings.TrimSpace(node.Hostname)
 		if hostname == "" {
-			return fmt.Errorf("claimed instance %s (serial %s) carries an external validation request but no registry hostname; the node registry names every node",
+			return fmt.Errorf("claimed instance %s (serial %s) carries a screening claim but no registry hostname; the node registry names every node",
 				node.InstanceID, node.Serial)
 		}
 		node.Hostname = hostname
@@ -118,10 +118,10 @@ func (p *nicoPopulation) load(ctx workflow.Context) error {
 	return nil
 }
 
-// nicoIdentity implements NodeRegistryCapability from the claim itself: the
-// claimed-node listing already filled each claim's serial from its registry
-// row, so a hostname resolves without another registry read, and one outside
-// the pipeline's population is unregistered by absence
+// nicoIdentity looks up a node's serial number by hostname. It reads the
+// serial from the claimed-node listing, which already copied it from the node
+// registry, so it does not query the registry again. A hostname that is not
+// in the claimed set gets no entry in the result.
 type nicoIdentity struct {
 	population *nicoPopulation
 }

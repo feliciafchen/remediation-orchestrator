@@ -50,6 +50,7 @@ func claimedInstance(serial, hostname string) *nico.Instance {
 	}
 	if hostname != "" {
 		instance.Labels = map[string]string{
+			ClaimLabelScreeningClaimID:            "claim-" + hostname,
 			ClaimLabelExternalValidationRequestID: "req-" + hostname,
 			ClaimLabelExternalValidationHoldID:    "hold-" + hostname,
 		}
@@ -70,6 +71,8 @@ func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
 		{"no instance ID", func(n *nico.Instance) { n.ID = "" }},
 		{"no overlay IP", func(n *nico.Instance) { n.Interfaces = nil }},
 		{"not Ready", func(n *nico.Instance) { n.Status = "Creating" }},
+		{"no claim ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelScreeningClaimID) }},
+		{"whitespace-only claim ID label", func(n *nico.Instance) { n.Labels[ClaimLabelScreeningClaimID] = "  " }},
 		{"no request ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelExternalValidationRequestID) }},
 		{"whitespace request ID label", func(n *nico.Instance) { n.Labels[ClaimLabelExternalValidationRequestID] = "  " }},
 		{"no hold ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelExternalValidationHoldID) }},
@@ -104,14 +107,44 @@ func TestProjectClaimedNodePromotesContractLabels(t *testing.T) {
 	instance.Labels["unrelated"] = "dropped"
 	instance.Labels[ClaimLabelExternalValidationRequestID] = " req-1 "
 	got := projectClaimedNode(instance, "dh7")
-	if got.ExternalValidationRequestID != "req-1" || got.ExternalValidationHoldID != "hold-node-1" {
-		t.Fatalf("projection = %+v, want the validation claim labels promoted to trimmed fields", got)
+	if got.ClaimID != "claim-node-1" || got.ExternalValidationRequestID != "req-1" || got.ExternalValidationHoldID != "hold-node-1" {
+		t.Fatalf("projection = %+v, want the claim labels promoted to trimmed fields", got)
 	}
 	if got.MachineID != "m-S1" || got.InstanceID != "i-S1" || got.DataHall != "dh7" || got.OverlayIP.String() != "10.0.0.1" {
 		t.Fatalf("projection = %+v, want live identity from the instance and the listing hall stamped", got)
 	}
 	if got.Hostname != "" || got.Serial != "" {
 		t.Fatalf("hostname = %q, serial = %q, want both empty: identity comes from the registry, never from NICo", got.Hostname, got.Serial)
+	}
+}
+
+// A manual claim carries the claim ID label and no hold labels. The listing
+// keeps it. An instance with no claim label at all is not screening's.
+func TestClaimedNodesKeepManualClaims(t *testing.T) {
+	registry := newMockNodeRegistryProvider()
+	registry.AddNodeWithCategories("node-1", "S1", nil)
+	registry.AddNodeWithCategories("node-2", "S2", nil)
+	manual := claimedInstance("S1", "node-1")
+	delete(manual.Labels, ClaimLabelExternalValidationRequestID)
+	delete(manual.Labels, ClaimLabelExternalValidationHoldID)
+	breakfix := claimedInstance("S2", "node-2")
+	breakfix.Labels = map[string]string{"purpose": "repair"}
+	claims := &mockNicoProvider{
+		halls: []*nico.DataHallContext{{Name: "dh1", RESTEnabled: true}},
+		nodes: map[string][]*nico.Instance{"dh1": {manual, breakfix}},
+	}
+	m := dsxModule(t, claims)
+	m.nodeRegistryProvider = registry
+
+	claimed, err := m.getClaimedNodes(context.Background(), "dh1", nico.InstanceStatusReady)
+	if err != nil {
+		t.Fatalf("claimedNodes returned error: %v", err)
+	}
+	if len(claimed) != 1 || claimed[0].Hostname != "node-1" || claimed[0].ClaimID != "claim-node-1" {
+		t.Fatalf("claimed = %+v, want only the manual claim on node-1", claimed)
+	}
+	if claimed[0].ExternalValidationRequestID != "" || claimed[0].ExternalValidationHoldID != "" {
+		t.Fatalf("claimed = %+v, want no hold labels on a manual claim", claimed[0])
 	}
 }
 
@@ -297,7 +330,7 @@ func dsxModule(t *testing.T, provider *mockNicoProvider) *Module {
 			if node == nil {
 				continue
 			}
-			hostname := strings.TrimPrefix(node.Labels[ClaimLabelExternalValidationRequestID], "req-")
+			hostname := strings.TrimPrefix(node.Labels[ClaimLabelScreeningClaimID], "claim-")
 			if hostname != "" && node.Machine != nil && node.Machine.SerialNumber != "" {
 				registry.AddNodeWithCategories(hostname, node.Machine.SerialNumber, nil)
 			}

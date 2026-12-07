@@ -487,7 +487,7 @@ type ModuleConfig struct {
 	CategorySelectionEnabled bool `toml:"category_selection_enabled" json:"category_selection_enabled,omitempty"`
 
 	// ClaimScopedSelectionEnabled scopes every node selection to the set of
-	// nodes claimed through NICo external validation (DSX-class deployments,
+	// nodes the screening claim workflow claimed in NICo (DSX-class deployments,
 	// where screening capacity is provisioned by the claim workflow). It is an
 	// explicit flag because loading the nico module is not a marker for this:
 	// a tenant can use nico for break-fix alone and still screen through
@@ -1801,7 +1801,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 		),
 		"list_claimed_nodes": scriptrt.MakeStarFn(
 			"List the validated claimed nodes screening may use: Ready instances with the "+
-				"external-validation claim labels, hostname and serial resolved from the node registry "+
+				"screening claim label, hostname and serial resolved from the node registry "+
 				"by NICo machine ID, "+
 				"and the overlay IP the machine is reachable on while claimed. The screening pipeline "+
 				"uses this to map selected hostnames to overlay IPs (and serials) at connect time. "+
@@ -3261,7 +3261,7 @@ func (m *Module) ToStarDict(s *scriptrt.Session, l *slog.Logger) scriptrt.StarDi
 				{Name: "regex_group_index", Doc: "Which capture group contains the grouping key (1-based)", Optional: true, Default: 0},
 				{Name: "target_groups", Doc: "Which groups to include (e.g., rack IDs)", Optional: true, Default: []string{}},
 				{Name: "categories", Doc: "NodeRegistry categories to select nodes from (OR logic). Requires category_selection_enabled in the screentest module config.", Optional: true, Default: []string{}},
-				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the external-validation claim labels and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
+				{Name: "data_hall", Doc: "Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the screening claim label and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.", Optional: true, Default: ""},
 			},
 			[]scriptrt.Return{
 				{Name: "config", Doc: "The NodeSelectionConfig instance"},

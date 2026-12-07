@@ -561,7 +561,7 @@ Get a validator for a given script and workflow
 ## list_claimed_nodes
 
 <StarlarkMember signature="screentest.list_claimed_nodes(data_hall?, status?)">
-List the validated claimed nodes screening may use: Ready instances with the external-validation claim labels, hostname and serial resolved from the node registry by NICo machine ID, and the overlay IP the machine is reachable on while claimed. The screening pipeline uses this to map selected hostnames to overlay IPs (and serials) at connect time. Example: r = screentest.list\_claimed\_nodes(); ip\_by\_host = \{n.hostname: n.overlay\_ip for n in r.nodes\}
+List the validated claimed nodes screening may use: Ready instances with the screening claim label, hostname and serial resolved from the node registry by NICo machine ID, and the overlay IP the machine is reachable on while claimed. The screening pipeline uses this to map selected hostnames to overlay IPs (and serials) at connect time. Example: r = screentest.list\_claimed\_nodes(); ip\_by\_host = \{n.hostname: n.overlay\_ip for n in r.nodes\}
 
 <StarlarkParams label="Parameters">
 <StarlarkParam name="data_hall" type="string" optional>Limit the listing to one data hall; empty sweeps every configured hall.</StarlarkParam>
@@ -644,7 +644,7 @@ Create a NodeSelectionConfig for selecting nodes to test
 <StarlarkParam name="regex_group_index" type="int" optional>Which capture group contains the grouping key (1-based)</StarlarkParam>
 <StarlarkParam name="target_groups" type="list[string]" optional>Which groups to include (e.g., rack IDs)</StarlarkParam>
 <StarlarkParam name="categories" type="list[string]" optional>NodeRegistry categories to select nodes from (OR logic). Requires category\_selection\_enabled in the screentest module config.</StarlarkParam>
-<StarlarkParam name="data_hall" type="string" optional>Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the external-validation claim labels and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.</StarlarkParam>
+<StarlarkParam name="data_hall" type="string" optional>Select every node currently claimed into this data hall's break-fix VPC. Only Ready instances with the screening claim label and a current node registry row are selected (hostnames come from the registry); others are skipped with a logged reason. Requires the nico module.</StarlarkParam>
 </StarlarkParams>
 
 <StarlarkParams label="Returns">

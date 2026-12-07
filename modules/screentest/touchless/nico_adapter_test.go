@@ -23,6 +23,7 @@ func claimedFixture(serial, hostname, status string) pipeline.ClaimedNode {
 		InstanceID:                  "inst-" + serial,
 		Status:                      status,
 		Hostname:                    hostname,
+		ClaimID:                     "claim-" + serial,
 		ExternalValidationRequestID: "req-" + serial,
 		ExternalValidationHoldID:    "hold-" + serial,
 	}
