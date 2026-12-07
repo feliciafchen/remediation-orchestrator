@@ -19,8 +19,5 @@ type ClaimedNode struct {
 	Status    string
 	Hostname  string
 	ClaimID   string
-	// The request and hold IDs are both empty for a manual claim
-	ExternalValidationRequestID string
-	ExternalValidationHoldID    string
-	DataHall                    string
+	DataHall  string
 }

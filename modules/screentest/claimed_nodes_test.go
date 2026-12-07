@@ -49,11 +49,7 @@ func claimedInstance(serial, hostname string) *nico.Instance {
 		Interfaces: []nico.InstanceInterface{{IPAddresses: []string{"10.0.0.1"}}},
 	}
 	if hostname != "" {
-		instance.Labels = map[string]string{
-			ClaimLabelScreeningClaimID:            "claim-" + hostname,
-			ClaimLabelExternalValidationRequestID: "req-" + hostname,
-			ClaimLabelExternalValidationHoldID:    "hold-" + hostname,
-		}
+		instance.Labels = map[string]string{ClaimLabelScreeningClaimID: "claim-" + hostname}
 	}
 	return instance
 }
@@ -73,10 +69,6 @@ func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
 		{"not Ready", func(n *nico.Instance) { n.Status = "Creating" }},
 		{"no claim ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelScreeningClaimID) }},
 		{"whitespace-only claim ID label", func(n *nico.Instance) { n.Labels[ClaimLabelScreeningClaimID] = "  " }},
-		{"no request ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelExternalValidationRequestID) }},
-		{"whitespace request ID label", func(n *nico.Instance) { n.Labels[ClaimLabelExternalValidationRequestID] = "  " }},
-		{"no hold ID label", func(n *nico.Instance) { delete(n.Labels, ClaimLabelExternalValidationHoldID) }},
-		{"whitespace-only hold ID label", func(n *nico.Instance) { n.Labels[ClaimLabelExternalValidationHoldID] = "  " }},
 	}
 	nodes := []*nico.Instance{nil, claimedInstance("S3", "node-3")}
 	for i, b := range broken {
@@ -105,10 +97,10 @@ func TestClaimedNodesDropsIncompleteInstances(t *testing.T) {
 func TestProjectClaimedNodePromotesContractLabels(t *testing.T) {
 	instance := claimedInstance("S1", "node-1")
 	instance.Labels["unrelated"] = "dropped"
-	instance.Labels[ClaimLabelExternalValidationRequestID] = " req-1 "
+	instance.Labels[ClaimLabelScreeningClaimID] = " claim-node-1 "
 	got := projectClaimedNode(instance, "dh7")
-	if got.ClaimID != "claim-node-1" || got.ExternalValidationRequestID != "req-1" || got.ExternalValidationHoldID != "hold-node-1" {
-		t.Fatalf("projection = %+v, want the claim labels promoted to trimmed fields", got)
+	if got.ClaimID != "claim-node-1" {
+		t.Fatalf("projection = %+v, want the claim label promoted to a trimmed field", got)
 	}
 	if got.MachineID != "m-S1" || got.InstanceID != "i-S1" || got.DataHall != "dh7" || got.OverlayIP.String() != "10.0.0.1" {
 		t.Fatalf("projection = %+v, want live identity from the instance and the listing hall stamped", got)
@@ -118,15 +110,13 @@ func TestProjectClaimedNodePromotesContractLabels(t *testing.T) {
 	}
 }
 
-// A manual claim carries the claim ID label and no hold labels. The listing
-// keeps it. An instance with no claim label at all is not screening's.
-func TestClaimedNodesKeepManualClaims(t *testing.T) {
+// The listing keeps an instance with the claim ID label. An instance with no
+// claim label is not screening's.
+func TestClaimedNodesKeepOnlyScreeningClaims(t *testing.T) {
 	registry := newMockNodeRegistryProvider()
 	registry.AddNodeWithCategories("node-1", "S1", nil)
 	registry.AddNodeWithCategories("node-2", "S2", nil)
 	manual := claimedInstance("S1", "node-1")
-	delete(manual.Labels, ClaimLabelExternalValidationRequestID)
-	delete(manual.Labels, ClaimLabelExternalValidationHoldID)
 	breakfix := claimedInstance("S2", "node-2")
 	breakfix.Labels = map[string]string{"purpose": "repair"}
 	claims := &mockNicoProvider{
@@ -141,10 +131,7 @@ func TestClaimedNodesKeepManualClaims(t *testing.T) {
 		t.Fatalf("claimedNodes returned error: %v", err)
 	}
 	if len(claimed) != 1 || claimed[0].Hostname != "node-1" || claimed[0].ClaimID != "claim-node-1" {
-		t.Fatalf("claimed = %+v, want only the manual claim on node-1", claimed)
-	}
-	if claimed[0].ExternalValidationRequestID != "" || claimed[0].ExternalValidationHoldID != "" {
-		t.Fatalf("claimed = %+v, want no hold labels on a manual claim", claimed[0])
+		t.Fatalf("claimed = %+v, want only the screening claim on node-1", claimed)
 	}
 }
 

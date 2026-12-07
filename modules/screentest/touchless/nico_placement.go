@@ -16,22 +16,21 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
-// nicoReleaseRequest is one node's release: handing its claim back to the
-// claim workflow under the hold the claim was made with. The starter names
-// the workflow from the hold
+// nicoReleaseRequest is one node's release. It names the claimed instance to
+// hand back. The starter names the workflow from the instance
 //
 // TODO: add the fields the release workflow takes once its arguments are
 // settled
 type nicoReleaseRequest struct {
-	HoldID string
+	InstanceID string
 }
 
 // errNicoReleaseOpen is what a starter answers when a release for the same
-// hold is still open: the request is already being honored
-var errNicoReleaseOpen = errors.New("a release for this hold is already open")
+// instance is still open: the request is already being honored
+var errNicoReleaseOpen = errors.New("a release for this instance is already open")
 
 // nicoReleaseStarter starts one release workflow. The starter names the
-// workflow from the hold, so a second start while the first is open answers
+// workflow from the instance, so a second start while the first is open answers
 // errNicoReleaseOpen, and once the first closed a new start is accepted
 type nicoReleaseStarter interface {
 	StartRelease(ctx workflow.Context, req nicoReleaseRequest) error
@@ -126,7 +125,7 @@ func (p *nicoPlacement) EngineQuiescedNodes(_ workflow.Context, _ []string) (map
 }
 
 // MoveGroups delivers a group by releasing each node: one release workflow per
-// node, started under the hold the node was claimed with. A move into the
+// node, started for the node's claimed instance. A move into the
 // bound testing role is refused, since nodes arrive there by claim and the
 // pipeline has no way to put one in. A duplicate start while a release is open
 // counts as delivered, and a node whose last release closed is started anew
@@ -170,7 +169,7 @@ func (p *nicoPlacement) release(ctx workflow.Context, hostnames []string) placem
 			outcome.Missing = append(outcome.Missing, hostname)
 			continue
 		}
-		err := p.releases.StartRelease(ctx, nicoReleaseRequest{HoldID: member.ExternalValidationHoldID})
+		err := p.releases.StartRelease(ctx, nicoReleaseRequest{InstanceID: member.InstanceID})
 		switch {
 		case err == nil || errors.Is(err, errNicoReleaseOpen):
 			outcome.Succeeded = append(outcome.Succeeded, hostname)

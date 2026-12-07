@@ -52,7 +52,7 @@ func TestNicoRefusesAMoveIntoTheTestingRole(t *testing.T) {
 
 // graduation starts one release per node under the node's own hold, and a
 // repeat within the attempt starts nothing more
-func TestNicoReleaseStartsOncePerNodeWithItsHold(t *testing.T) {
+func TestNicoReleaseStartsOncePerNodeWithItsInstance(t *testing.T) {
 	t.Parallel()
 	api := &fakeNicoAPI{nodes: []pipeline.ClaimedNode{
 		claimedFixture("S1", "n1", nico.InstanceStatusReady), claimedFixture("S2", "n2", nico.InstanceStatusReady),
@@ -66,8 +66,8 @@ func TestNicoReleaseStartsOncePerNodeWithItsHold(t *testing.T) {
 		t.Fatalf("MoveGroups = %+v, want both nodes delivered", results[0])
 	}
 	want := []nicoReleaseRequest{
-		{HoldID: "hold-S1"},
-		{HoldID: "hold-S2"},
+		{InstanceID: "inst-S1"},
+		{InstanceID: "inst-S2"},
 	}
 	if len(starter.started) != 2 || starter.started[0] != want[0] || starter.started[1] != want[1] {
 		t.Fatalf("starts = %+v, want %+v", starter.started, want)
@@ -77,9 +77,9 @@ func TestNicoReleaseStartsOncePerNodeWithItsHold(t *testing.T) {
 		t.Errorf("repeat = %+v with %d starts, want delivered as a no-op", results[0], len(starter.started))
 	}
 
-	starter.close("hold-S1")
+	starter.close("inst-S1")
 	placement.MoveGroups(nil, requests)
-	if len(starter.started) != 3 || starter.started[2].HoldID != "hold-S1" {
+	if len(starter.started) != 3 || starter.started[2].InstanceID != "inst-S1" {
 		t.Errorf("starts = %+v, want a new run for n1 alone once its release closed", starter.started)
 	}
 }

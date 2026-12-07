@@ -3269,7 +3269,7 @@
                 "Label": "Claim-Scoped Node Selection",
                 "Type": "checkbox",
                 "Placeholder": "",
-                "HelpText": "Scope every node selection to nodes claimed through NICo external validation (DSX-class deployments). Requires the nico module; loading nico alone does not enable this.",
+                "HelpText": "Scope every node selection to nodes claimed for screening in NICo (DSX-class deployments). Requires the nico module; loading nico alone does not enable this.",
                 "Required": false
               }
             ]

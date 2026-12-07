@@ -110,7 +110,7 @@ func init() {
 					Label: "Node Selection",
 					Rows: []modules.FormRow{
 						{Fields: []modules.FormField{
-							{ID: "screentest-claim-scoped-selection-enabled", JSONPath: "claim_scoped_selection_enabled", Label: "Claim-Scoped Node Selection", Type: "checkbox", HelpText: "Scope every node selection to nodes claimed through NICo external validation (DSX-class deployments). Requires the nico module; loading nico alone does not enable this."},
+							{ID: "screentest-claim-scoped-selection-enabled", JSONPath: "claim_scoped_selection_enabled", Label: "Claim-Scoped Node Selection", Type: "checkbox", HelpText: "Scope every node selection to nodes claimed for screening in NICo (DSX-class deployments). Requires the nico module; loading nico alone does not enable this."},
 						}},
 					},
 				},

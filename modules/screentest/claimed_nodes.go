@@ -16,18 +16,12 @@ import (
 	"github.com/dsx-ai-factory/remediation-orchestrator/sdk/scriptrt"
 )
 
-// Instance labels the claim workflow writes when it creates a NICo instance
-// for screening. The claim ID is always set. Screening shares its VPC with
-// break-fix, and this label is how it tells its own instances apart. The
-// request and hold IDs are set together, and only when NICo opened an
-// external-validation hold for the machine. The release workflow uses them to
-// close that hold. A manual claim has neither. Hostnames are not labels.
-// Screening reads them from the node registry by NICo machine ID.
-const (
-	ClaimLabelScreeningClaimID            = "screening_claim_id"
-	ClaimLabelExternalValidationRequestID = "external_validation_request_id"
-	ClaimLabelExternalValidationHoldID    = "external_validation_hold_id"
-)
+// ClaimLabelScreeningClaimID is the instance label the claim workflow writes
+// when it creates a NICo instance for screening. Screening shares its VPC with
+// break-fix, and this label is how it tells its own instances apart. Hostnames
+// are not labels. Screening reads them from the node registry by NICo machine
+// ID.
+const ClaimLabelScreeningClaimID = "screening_claim_id"
 
 // nicoIdentifierSystemName is the system name under which the node-registry
 // populators record a node's NICo machine ID. The registry row is the identity
@@ -49,10 +43,7 @@ type ClaimedNode struct {
 	Status    string     `json:"status,omitempty"`
 	Hostname  string     `json:"hostname,omitempty"`
 	ClaimID   string     `json:"claim_id,omitempty"`
-	// The request and hold IDs are both empty for a manual claim.
-	ExternalValidationRequestID string `json:"external_validation_request_id,omitempty"`
-	ExternalValidationHoldID    string `json:"external_validation_hold_id,omitempty"`
-	DataHall                    string `json:"data_hall,omitempty"`
+	DataHall  string     `json:"data_hall,omitempty"`
 }
 
 // unusableReason reports why screening must not use this node, or "" when the
@@ -70,12 +61,6 @@ func (n ClaimedNode) unusableReason(requireReady bool) string {
 		return "no usable overlay IP"
 	case requireReady && n.Status != nico.InstanceStatusReady:
 		return "instance is not Ready"
-	case n.ClaimID == "":
-		return "no " + ClaimLabelScreeningClaimID + " label"
-	case n.ExternalValidationRequestID == "" && n.ExternalValidationHoldID != "":
-		return "a " + ClaimLabelExternalValidationHoldID + " label with no " + ClaimLabelExternalValidationRequestID + " label"
-	case n.ExternalValidationRequestID != "" && n.ExternalValidationHoldID == "":
-		return "a " + ClaimLabelExternalValidationRequestID + " label with no " + ClaimLabelExternalValidationHoldID + " label"
 	case n.DataHall == "":
 		return "no data hall"
 	}
@@ -124,13 +109,11 @@ func firstParseableAddr(candidates []string) netip.Addr {
 // as missing.
 func projectClaimedNode(instance *nico.Instance, dataHall string) ClaimedNode {
 	node := ClaimedNode{
-		InstanceID:                  instance.ID,
-		OverlayIP:                   instanceOverlayIP(instance),
-		Status:                      instance.Status,
-		ClaimID:                     strings.TrimSpace(instance.Labels[ClaimLabelScreeningClaimID]),
-		ExternalValidationRequestID: strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationRequestID]),
-		ExternalValidationHoldID:    strings.TrimSpace(instance.Labels[ClaimLabelExternalValidationHoldID]),
-		DataHall:                    dataHall,
+		InstanceID: instance.ID,
+		OverlayIP:  instanceOverlayIP(instance),
+		Status:     instance.Status,
+		ClaimID:    strings.TrimSpace(instance.Labels[ClaimLabelScreeningClaimID]),
+		DataHall:   dataHall,
 	}
 	if instance.Machine != nil {
 		node.MachineID = instance.Machine.ID
@@ -166,11 +149,10 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 				continue
 			}
 			claim := projectClaimedNode(instance, hall)
-			// No claim labels at all means the instance is not screening's
-			// (e.g. an ordinary break-fix repair instance in the same VPC):
-			// skip quietly. Partial labels mean a broken claim and stay loud.
-			if claim.ClaimID == "" && claim.ExternalValidationRequestID == "" && claim.ExternalValidationHoldID == "" {
-				m.logger.Debug("screentest: ignored a claimed instance with no claim labels",
+			// An instance with no claim label is not screening's, for example
+			// a break-fix repair instance in the same VPC. Skip it quietly.
+			if claim.ClaimID == "" {
+				m.logger.Debug("screentest: ignored an instance with no screening claim label",
 					"data_hall", hall, "instance_id", claim.InstanceID, "machine_id", claim.MachineID)
 				continue
 			}
@@ -195,8 +177,7 @@ func (m *Module) getClaimedNodes(ctx context.Context, dataHall, status string) (
 // dropped with a warning. Two current rows carrying one machine ID make that
 // machine's identity ambiguous, so its claims are dropped with a warning and
 // the rest of the listing survives, matching dropDuplicateClaims. The listing
-// only fails when the page cannot hold every matched row, because then an
-// ambiguity could hide past the cut.
+// fails only when a second read still returns fewer rows than it matched.
 func (m *Module) resolveClaimedNodeIdentity(ctx context.Context, claims []ClaimedNode) ([]ClaimedNode, error) {
 	if m.nodeRegistryProvider == nil {
 		return nil, invalidNodeSelectionError("claimed-node selection requires the node registry, which is not available in this deployment")
@@ -430,16 +411,14 @@ func (n *ClaimedNode) Attrs() scriptrt.StarDict {
 		overlayIP = n.OverlayIP.String()
 	}
 	return scriptrt.StarDict{
-		"serial":                         scriptrt.MakeStarValue("Merge serial from the node registry row (its datacenter_node_id)", n.Serial),
-		"machine_id":                     scriptrt.MakeStarValue("NICo machine ID (node registry join key)", n.MachineID),
-		"instance_id":                    scriptrt.MakeStarValue("NICo instance UUID", n.InstanceID),
-		"overlay_ip":                     scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", overlayIP),
-		"status":                         scriptrt.MakeStarValue("NICo instance status (Ready unless the listing was called with an empty status filter)", n.Status),
-		"hostname":                       scriptrt.MakeStarValue("Hostname from the node registry row for this machine", n.Hostname),
-		"claim_id":                       scriptrt.MakeStarValue("Screening claim ID from the claim workflow's label", n.ClaimID),
-		"external_validation_request_id": scriptrt.MakeStarValue("External-validation request ID from the claim workflow's label; empty for a manual claim", n.ExternalValidationRequestID),
-		"external_validation_hold_id":    scriptrt.MakeStarValue("External-validation hold ID from the claim workflow's label; empty for a manual claim", n.ExternalValidationHoldID),
-		"data_hall":                      scriptrt.MakeStarValue("Source data hall label", n.DataHall),
+		"serial":      scriptrt.MakeStarValue("Merge serial from the node registry row (its datacenter_node_id)", n.Serial),
+		"machine_id":  scriptrt.MakeStarValue("NICo machine ID (node registry join key)", n.MachineID),
+		"instance_id": scriptrt.MakeStarValue("NICo instance UUID", n.InstanceID),
+		"overlay_ip":  scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", overlayIP),
+		"status":      scriptrt.MakeStarValue("NICo instance status (Ready unless the listing was called with an empty status filter)", n.Status),
+		"hostname":    scriptrt.MakeStarValue("Hostname from the node registry row for this machine", n.Hostname),
+		"claim_id":    scriptrt.MakeStarValue("Screening claim ID from the claim workflow's label", n.ClaimID),
+		"data_hall":   scriptrt.MakeStarValue("Source data hall label", n.DataHall),
 	}
 }
 

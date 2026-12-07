@@ -19,13 +19,11 @@ import (
 // claimedFixture is one instance the claim workflow marked for the pipeline
 func claimedFixture(serial, hostname, status string) pipeline.ClaimedNode {
 	return pipeline.ClaimedNode{
-		Serial:                      serial,
-		InstanceID:                  "inst-" + serial,
-		Status:                      status,
-		Hostname:                    hostname,
-		ClaimID:                     "claim-" + serial,
-		ExternalValidationRequestID: "req-" + serial,
-		ExternalValidationHoldID:    "hold-" + serial,
+		Serial:     serial,
+		InstanceID: "inst-" + serial,
+		Status:     status,
+		Hostname:   hostname,
+		ClaimID:    "claim-" + serial,
 	}
 }
 
@@ -56,7 +54,7 @@ func (f *fakeLocations) NodeLocations(_ workflow.Context, hostnames []string) (m
 }
 
 // fakeReleaseStarter models the rule the production starter will have, one
-// workflow per hold: a start while the hold's release is open answers
+// workflow per instance: a start while the instance's release is open answers
 // errNicoReleaseOpen, and a closed one is startable again
 type fakeReleaseStarter struct {
 	open    map[string]bool
@@ -68,18 +66,18 @@ func (f *fakeReleaseStarter) StartRelease(_ workflow.Context, req nicoReleaseReq
 	if f.err != nil {
 		return f.err
 	}
-	if f.open[req.HoldID] {
+	if f.open[req.InstanceID] {
 		return errNicoReleaseOpen
 	}
 	if f.open == nil {
 		f.open = map[string]bool{}
 	}
-	f.open[req.HoldID] = true
+	f.open[req.InstanceID] = true
 	f.started = append(f.started, req)
 	return nil
 }
 
-func (f *fakeReleaseStarter) close(holdID string) { delete(f.open, holdID) }
+func (f *fakeReleaseStarter) close(instanceID string) { delete(f.open, instanceID) }
 
 // nicoBoundBindings is a nico spec's bindings: one testing role bound to the
 // hall, one release role, and no failure role
