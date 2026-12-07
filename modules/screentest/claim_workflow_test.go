@@ -151,23 +151,10 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	}
 	claimID := create.Labels[ClaimLabelScreeningClaimID]
 	if claimID == "" || len(create.Labels) != 1 {
-		t.Fatalf("claim labels = %v, want only a screening claim ID for a manual claim", create.Labels)
+		t.Fatalf("claim labels = %v, want only a screening claim ID", create.Labels)
 	}
 	if result.ClaimID != claimID {
 		t.Fatalf("result claim ID = %q, want the label on the instance %q", result.ClaimID, claimID)
-	}
-}
-
-func TestClaimNodeWorkflowStampsHoldLabelsWhenGiven(t *testing.T) {
-	fake := newClaimFakeNico()
-	args := claimArgs()
-	args.RequestID, args.HoldID = "req-1", "hold-1"
-	if _, err := runClaimWorkflow(t, fake, args); err != nil {
-		t.Fatalf("claim workflow returned error: %v", err)
-	}
-	labels := fake.gotCreate.Labels
-	if labels[ClaimLabelScreeningClaimID] == "" || labels[ClaimLabelExternalValidationRequestID] != "req-1" || labels[ClaimLabelExternalValidationHoldID] != "hold-1" {
-		t.Fatalf("claim labels = %v, want a claim ID plus both hold labels", labels)
 	}
 }
 
@@ -202,8 +189,6 @@ func TestClaimNodeWorkflowValidatesArgs(t *testing.T) {
 		{name: "no hall", mutate: func(a *ClaimNodeWorkflowArgs) { a.DataHall = "" }, want: "data_hall is required"},
 		{name: "no interface", mutate: func(a *ClaimNodeWorkflowArgs) { a.VPCPrefixID = "" }, want: "exactly one of subnet_id or vpc_prefix_id"},
 		{name: "both interfaces", mutate: func(a *ClaimNodeWorkflowArgs) { a.SubnetID = "subnet-1" }, want: "exactly one of subnet_id or vpc_prefix_id"},
-		{name: "request without hold", mutate: func(a *ClaimNodeWorkflowArgs) { a.RequestID = "req-1" }, want: "must be set together"},
-		{name: "hold without request", mutate: func(a *ClaimNodeWorkflowArgs) { a.HoldID = "hold-1" }, want: "must be set together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

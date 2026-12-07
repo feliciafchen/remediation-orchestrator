@@ -50,11 +50,6 @@ type ClaimNodeWorkflowArgs struct {
 	// caller supplies it.
 	SubnetID    string `json:"subnet_id,omitempty"`
 	VPCPrefixID string `json:"vpc_prefix_id,omitempty"`
-	// RequestID and HoldID name the NICo external-validation hold the claim
-	// was opened under. A manual claim leaves both empty. They are set
-	// together or not at all.
-	RequestID string `json:"request_id,omitempty"`
-	HoldID    string `json:"hold_id,omitempty"`
 }
 
 func (a ClaimNodeWorkflowArgs) validate() error {
@@ -66,9 +61,6 @@ func (a ClaimNodeWorkflowArgs) validate() error {
 	}
 	if (a.SubnetID == "") == (a.VPCPrefixID == "") {
 		return fmt.Errorf("exactly one of subnet_id or vpc_prefix_id is required")
-	}
-	if (a.RequestID == "") != (a.HoldID == "") {
-		return fmt.Errorf("request_id and hold_id must be set together or both left empty")
 	}
 	return nil
 }
@@ -132,7 +124,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		OperatingSystemID: operatingSystem.ID,
 		SubnetID:          args.SubnetID,
 		VPCPrefixID:       args.VPCPrefixID,
-		Labels:            claimLabels(newClaimID, args),
+		Labels:            map[string]string{ClaimLabelScreeningClaimID: newClaimID},
 		DataHall:          args.DataHall,
 	})
 	if err != nil {
@@ -166,17 +158,6 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		result.OverlayIP = overlayIP.String()
 	}
 	return result, nil
-}
-
-// claimLabels builds the instance labels for a claim. The hold labels are
-// written only when the claim was opened under a NICo hold.
-func claimLabels(claimID string, args ClaimNodeWorkflowArgs) map[string]string {
-	labels := map[string]string{ClaimLabelScreeningClaimID: claimID}
-	if args.RequestID != "" {
-		labels[ClaimLabelExternalValidationRequestID] = args.RequestID
-		labels[ClaimLabelExternalValidationHoldID] = args.HoldID
-	}
-	return labels
 }
 
 // claimSiteID resolves the hall's configured NICo site through a side effect,
