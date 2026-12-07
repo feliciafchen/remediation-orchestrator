@@ -30,6 +30,8 @@ type claimFakeNico struct {
 	createErr   string
 	instanceID  string
 	overlayAddr string
+	// existingLabels stands for an instance an earlier run made
+	existingLabels map[string]string
 }
 
 func newClaimFakeNico() *claimFakeNico {
@@ -85,10 +87,17 @@ func (f *claimFakeNico) provider() *mockNicoProvider {
 	}
 }
 
+// instance answers with the labels the create sent, as NICo does, unless the
+// test set existingLabels to stand for an instance an earlier run made.
 func (f *claimFakeNico) instance(status string) *nico.Instance {
+	labels := f.existingLabels
+	if labels == nil && f.gotCreate != nil {
+		labels = f.gotCreate.Labels
+	}
 	return &nico.Instance{
 		ID:         f.instanceID,
 		Status:     status,
+		Labels:     labels,
 		VPCID:      "vpc-1",
 		Interfaces: []nico.InstanceInterface{{VPCID: "vpc-1", IPAddresses: []string{f.overlayAddr}}},
 	}
@@ -99,8 +108,6 @@ func claimArgs() ClaimNodeWorkflowArgs {
 		DataHall:    "dh1",
 		MachineID:   "fm1",
 		VPCPrefixID: "prefix-1",
-		RequestID:   "req-1",
-		HoldID:      "manual-fm1",
 	}
 }
 
@@ -142,9 +149,46 @@ func TestClaimNodeWorkflowClaimsAMachine(t *testing.T) {
 	if create.TenantID != "tenant-1" || create.VPCID != "vpc-1" || create.OperatingSystemID != "os-1" || create.VPCPrefixID != "prefix-1" {
 		t.Fatalf("create args = %+v, want the resolved tenant, VPC, OS and prefix", create)
 	}
-	// Both claim labels or the projection drops the node.
-	if create.Labels[ClaimLabelExternalValidationRequestID] != "req-1" || create.Labels[ClaimLabelExternalValidationHoldID] != "manual-fm1" {
-		t.Fatalf("claim labels = %v, want both external-validation labels stamped", create.Labels)
+	claimID := create.Labels[ClaimLabelScreeningClaimID]
+	if claimID == "" || len(create.Labels) != 1 {
+		t.Fatalf("claim labels = %v, want only a screening claim ID for a manual claim", create.Labels)
+	}
+	if result.ClaimID != claimID {
+		t.Fatalf("result claim ID = %q, want the label on the instance %q", result.ClaimID, claimID)
+	}
+}
+
+func TestClaimNodeWorkflowStampsHoldLabelsWhenGiven(t *testing.T) {
+	fake := newClaimFakeNico()
+	args := claimArgs()
+	args.RequestID, args.HoldID = "req-1", "hold-1"
+	if _, err := runClaimWorkflow(t, fake, args); err != nil {
+		t.Fatalf("claim workflow returned error: %v", err)
+	}
+	labels := fake.gotCreate.Labels
+	if labels[ClaimLabelScreeningClaimID] == "" || labels[ClaimLabelExternalValidationRequestID] != "req-1" || labels[ClaimLabelExternalValidationHoldID] != "hold-1" {
+		t.Fatalf("claim labels = %v, want a claim ID plus both hold labels", labels)
+	}
+}
+
+func TestClaimNodeWorkflowReportsTheClaimIDOfAReusedInstance(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.existingLabels = map[string]string{ClaimLabelScreeningClaimID: "claim-earlier"}
+	result, err := runClaimWorkflow(t, fake, claimArgs())
+	if err != nil {
+		t.Fatalf("claim workflow returned error: %v", err)
+	}
+	if result.ClaimID != "claim-earlier" {
+		t.Fatalf("result claim ID = %q, want the earlier run's claim-earlier", result.ClaimID)
+	}
+}
+
+func TestClaimNodeWorkflowRefusesAnInstanceWithNoClaimID(t *testing.T) {
+	fake := newClaimFakeNico()
+	fake.existingLabels = map[string]string{"purpose": "repair"}
+	_, err := runClaimWorkflow(t, fake, claimArgs())
+	if err == nil || !strings.Contains(err.Error(), "has no screening_claim_id label") {
+		t.Fatalf("claim workflow error = %v, want a refusal naming the missing label", err)
 	}
 }
 
@@ -158,7 +202,8 @@ func TestClaimNodeWorkflowValidatesArgs(t *testing.T) {
 		{name: "no hall", mutate: func(a *ClaimNodeWorkflowArgs) { a.DataHall = "" }, want: "data_hall is required"},
 		{name: "no interface", mutate: func(a *ClaimNodeWorkflowArgs) { a.VPCPrefixID = "" }, want: "exactly one of subnet_id or vpc_prefix_id"},
 		{name: "both interfaces", mutate: func(a *ClaimNodeWorkflowArgs) { a.SubnetID = "subnet-1" }, want: "exactly one of subnet_id or vpc_prefix_id"},
-		{name: "no labels", mutate: func(a *ClaimNodeWorkflowArgs) { a.HoldID = "" }, want: "request_id and hold_id are required"},
+		{name: "request without hold", mutate: func(a *ClaimNodeWorkflowArgs) { a.RequestID = "req-1" }, want: "must be set together"},
+		{name: "hold without request", mutate: func(a *ClaimNodeWorkflowArgs) { a.HoldID = "hold-1" }, want: "must be set together"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

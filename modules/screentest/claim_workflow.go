@@ -50,11 +50,11 @@ type ClaimNodeWorkflowArgs struct {
 	// caller supplies it.
 	SubnetID    string `json:"subnet_id,omitempty"`
 	VPCPrefixID string `json:"vpc_prefix_id,omitempty"`
-	// RequestID and HoldID are stamped as the claim labels. Both must be
-	// non-empty: the claimed-node projection skips an instance with no claim
-	// labels and loudly drops one with partial labels.
-	RequestID string `json:"request_id"`
-	HoldID    string `json:"hold_id"`
+	// RequestID and HoldID name the NICo external-validation hold the claim
+	// was opened under. A manual claim leaves both empty. They are set
+	// together or not at all.
+	RequestID string `json:"request_id,omitempty"`
+	HoldID    string `json:"hold_id,omitempty"`
 }
 
 func (a ClaimNodeWorkflowArgs) validate() error {
@@ -67,8 +67,8 @@ func (a ClaimNodeWorkflowArgs) validate() error {
 	if (a.SubnetID == "") == (a.VPCPrefixID == "") {
 		return fmt.Errorf("exactly one of subnet_id or vpc_prefix_id is required")
 	}
-	if a.RequestID == "" || a.HoldID == "" {
-		return fmt.Errorf("request_id and hold_id are required; the claimed-node projection requires both labels")
+	if (a.RequestID == "") != (a.HoldID == "") {
+		return fmt.Errorf("request_id and hold_id must be set together or both left empty")
 	}
 	return nil
 }
@@ -78,9 +78,11 @@ func (a ClaimNodeWorkflowArgs) validate() error {
 type ClaimNodeWorkflowResult struct {
 	MachineID  string `json:"machine_id"`
 	InstanceID string `json:"instance_id"`
-	OverlayIP  string `json:"overlay_ip,omitempty"`
-	Status     string `json:"status"`
-	DataHall   string `json:"data_hall"`
+	// ClaimID is the screening claim label read back from the instance.
+	ClaimID   string `json:"claim_id"`
+	OverlayIP string `json:"overlay_ip,omitempty"`
+	Status    string `json:"status"`
+	DataHall  string `json:"data_hall"`
 }
 
 // ClaimNodeWorkflow provisions one machine for screening. Steps: resolve the
@@ -118,6 +120,10 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		return nil, err
 	}
 
+	newClaimID, err := mintClaimID(ctx)
+	if err != nil {
+		return nil, err
+	}
 	createResult, err := m.nicoProvider.CreateRepairInstance(ctx, nico.CreateRepairInstanceArgs{
 		MachineID:         args.MachineID,
 		TenantID:          vpcResult.VPC.TenantID,
@@ -126,17 +132,22 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		OperatingSystemID: operatingSystem.ID,
 		SubnetID:          args.SubnetID,
 		VPCPrefixID:       args.VPCPrefixID,
-		Labels: map[string]string{
-			ClaimLabelExternalValidationRequestID: args.RequestID,
-			ClaimLabelExternalValidationHoldID:    args.HoldID,
-		},
-		DataHall: args.DataHall,
+		Labels:            claimLabels(newClaimID, args),
+		DataHall:          args.DataHall,
 	})
 	if err != nil {
 		return nil, err
 	}
 	if !createResult.Success || createResult.Instance == nil {
 		return nil, fmt.Errorf("create screening instance on machine %q: %s", args.MachineID, createResult.Error)
+	}
+
+	// The create reuses an instance an earlier run made for this machine, so
+	// the claim ID is read from the instance, not taken from this run.
+	claimID := createResult.Instance.Labels[ClaimLabelScreeningClaimID]
+	if claimID == "" {
+		return nil, fmt.Errorf("instance %q on machine %q has no %s label; it was not created by a screening claim",
+			createResult.Instance.ID, args.MachineID, ClaimLabelScreeningClaimID)
 	}
 
 	instance, err := m.waitForClaimInstanceReady(ctx, args.DataHall, createResult.Instance)
@@ -147,6 +158,7 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 	result := &ClaimNodeWorkflowResult{
 		MachineID:  args.MachineID,
 		InstanceID: instance.ID,
+		ClaimID:    claimID,
 		Status:     instance.Status,
 		DataHall:   args.DataHall,
 	}
@@ -154,6 +166,17 @@ func (m *Module) ClaimNodeWorkflow(ctx workflow.Context, args ClaimNodeWorkflowA
 		result.OverlayIP = overlayIP.String()
 	}
 	return result, nil
+}
+
+// claimLabels builds the instance labels for a claim. The hold labels are
+// written only when the claim was opened under a NICo hold.
+func claimLabels(claimID string, args ClaimNodeWorkflowArgs) map[string]string {
+	labels := map[string]string{ClaimLabelScreeningClaimID: claimID}
+	if args.RequestID != "" {
+		labels[ClaimLabelExternalValidationRequestID] = args.RequestID
+		labels[ClaimLabelExternalValidationHoldID] = args.HoldID
+	}
+	return labels
 }
 
 // claimSiteID resolves the hall's configured NICo site through a side effect,
@@ -221,6 +244,7 @@ type ClaimNodeOutcome struct {
 	WorkflowID string `json:"workflow_id,omitempty"`
 	RunID      string `json:"run_id,omitempty"`
 	InstanceID string `json:"instance_id,omitempty"`
+	ClaimID    string `json:"claim_id,omitempty"`
 	OverlayIP  string `json:"overlay_ip,omitempty"`
 	// Status is "claimed" (Ready, wait=True), "launched" (started, wait=False)
 	// or "failed".
@@ -234,6 +258,7 @@ func (o *ClaimNodeOutcome) Attrs() scriptrt.StarDict {
 		"workflow_id": scriptrt.MakeStarValue("Claim workflow ID (deterministic per machine)", o.WorkflowID),
 		"run_id":      scriptrt.MakeStarValue("Claim workflow run ID", o.RunID),
 		"instance_id": scriptrt.MakeStarValue("Claimed NICo instance ID (set once Ready)", o.InstanceID),
+		"claim_id":    scriptrt.MakeStarValue("Screening claim ID on the instance (set once Ready)", o.ClaimID),
 		"overlay_ip":  scriptrt.MakeStarValue("Overlay IP the machine is reachable on while claimed", o.OverlayIP),
 		"status":      scriptrt.MakeStarValue("claimed, launched, or failed", o.Status),
 		"error":       scriptrt.MakeStarValue("Failure reason when status is failed", o.Error),
@@ -307,6 +332,7 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 		}
 		cf.outcome.Status = "claimed"
 		cf.outcome.InstanceID = childResult.InstanceID
+		cf.outcome.ClaimID = childResult.ClaimID
 		cf.outcome.OverlayIP = childResult.OverlayIP
 	}
 
@@ -314,10 +340,6 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 		outcome := &ClaimNodeOutcome{MachineID: machineID, Status: "launched"}
 		result.Nodes = append(result.Nodes, outcome)
 
-		requestID, err := claimRequestID(ctx)
-		if err != nil {
-			return nil, err
-		}
 		future, err := m.tenantWorkflowExecutor.ExecuteChild(childParentCtx, workflowexec.TenantChildRequest{
 			ID: workflowexec.LogicalID(claimWorkflowIDPrefix + machineID),
 			Options: workflow.ChildWorkflowOptions{
@@ -329,8 +351,6 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 			MachineID:   machineID,
 			SubnetID:    subnetID,
 			VPCPrefixID: vpcPrefixID,
-			RequestID:   requestID,
-			HoldID:      "manual-" + machineID,
 		})
 		if err != nil {
 			outcome.Status = "failed"
@@ -367,17 +387,17 @@ func (m *Module) claimNodes(ctx workflow.Context, machineIDs []string, dataHall,
 	return result, nil
 }
 
-// claimRequestID mints the claim's request-ID label through a side effect so
-// replays keep the recorded value.
-func claimRequestID(ctx workflow.Context) (string, error) {
-	var requestID string
+// mintClaimID makes a new claim ID through a side effect so a replay keeps
+// the recorded value.
+func mintClaimID(ctx workflow.Context) (string, error) {
+	var claimID string
 	encoded := workflow.SideEffect(ctx, func(workflow.Context) interface{} {
 		return uuid.NewString()
 	})
-	if err := encoded.Get(&requestID); err != nil {
-		return "", fmt.Errorf("decode claim request id: %w", err)
+	if err := encoded.Get(&claimID); err != nil {
+		return "", fmt.Errorf("decode claim id: %w", err)
 	}
-	return requestID, nil
+	return claimID, nil
 }
 
 // addClaimBindings adds the screentest.claim_nodes binding.
