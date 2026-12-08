@@ -183,8 +183,8 @@ function failureValue(facts: HeaderFacts): string {
     return facts.recordedAttention ? 'Reported failure' : 'None'
 }
 
-// When every failure is loaded and a FAIL, a breakdown would only repeat the
-// count.
+// When every counted failure is a loaded FAIL, a breakdown would only repeat
+// the count.
 function failureNote(facts: HeaderFacts): string {
     const [first] = facts.attentionByStatus
     const allFailuresAreFail =
