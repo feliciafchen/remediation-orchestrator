@@ -30,16 +30,17 @@ const v2Bucket = "maestro"
 const v2Examples = "nv_maestro/validation/schemas/2.1.0/examples/"
 
 // A source document built from a schema example. A non-nil hosts list
-// replaces the example's participants.
+// replaces the example's participants. An ungrouped source is stored without
+// a node group.
 type v2ReportSource struct {
-	example string
-	hosts   []string
+	example   string
+	hosts     []string
+	ungrouped bool
 }
 
 type v2ReportPhase struct {
-	name      string
-	sources   []v2ReportSource
-	ungrouped bool
+	name    string
+	sources []v2ReportSource
 }
 
 // Two racks of 18 synthetic hosts. The failing nodes leave the later phases.
@@ -76,10 +77,14 @@ var v2ReportVariants = map[string][]v2ReportPhase{
 		{name: "Workload", sources: []v2ReportSource{{example: "wlst/workload_pass.json", hosts: slices.Concat(v2RackA, v2RackB)}}},
 	},
 	"NO_RESULTS": {{name: "Single node"}},
-	// The real overview returns group_key: null for this source, so renaming
-	// that JSON field in Go fails the browser test.
+	// The phase also has a grouped source, so only the real overview's
+	// group_key: null makes the node total a floor. Renaming that JSON field in
+	// Go fails the browser test.
 	"UNGROUPED_SOURCE": {
-		{name: "Single node", sources: []v2ReportSource{{example: "snst/single_node_fail.json"}}, ungrouped: true},
+		{name: "Single node", sources: []v2ReportSource{
+			{example: "snst/single_node_fail.json", ungrouped: true},
+			{example: "snst/single_node_pass.json"},
+		}},
 		{name: "Multi node", sources: []v2ReportSource{{example: "mnst/multi_node_network_failure.json"}}},
 	},
 }
@@ -316,7 +321,7 @@ func seedV2Phase(ctx context.Context, env *integration.TestEnvironment, files *r
 	rows := make([]screentest.NodeGroupRunRow, len(phase.sources))
 	for i, source := range phase.sources {
 		childRunID := fmt.Sprintf("%s-%d-%d", workflowID, number, i+1)
-		seeded[i], err = seedV2Source(ctx, env, files, objectRoot, source, childRunID, phase.ungrouped)
+		seeded[i], err = seedV2Source(ctx, env, files, objectRoot, source, childRunID)
 		if err != nil {
 			return nil, err
 		}
@@ -332,12 +337,12 @@ func seedV2Phase(ctx context.Context, env *integration.TestEnvironment, files *r
 }
 
 // Production gives the summary and the node group row the same child run ID.
-func seedV2Source(ctx context.Context, env *integration.TestEnvironment, files *runfiles.Runfiles, objectRoot string, source v2ReportSource, childRunID string, ungrouped bool) (v2SeededSource, error) {
+func seedV2Source(ctx context.Context, env *integration.TestEnvironment, files *runfiles.Runfiles, objectRoot string, source v2ReportSource, childRunID string) (v2SeededSource, error) {
 	row := screentest.NodeGroupRunRow{
 		WorkflowID: "group-" + childRunID, RunID: childRunID, GroupID: childRunID, GroupType: "fixture",
 		Status: screentest.ScreenTestRunStatusCompleted, TestStatus: screentest.HostStatusPassed,
 	}
-	if ungrouped {
+	if source.ungrouped {
 		row.GroupID = ""
 	}
 	path, err := files.Rlocation(v2Examples + source.example)
