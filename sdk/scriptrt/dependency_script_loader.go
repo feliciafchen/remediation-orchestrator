@@ -23,14 +23,16 @@ type dependencyScriptLoader struct {
 	// Used for non-workflow sessions (HTTP, tests) to fetch scripts on-demand.
 	source ScriptSource
 
-	// cache and stack are mutated during Load() and must be accessed under mu.
-	cache map[string]starlark.StringDict
-	stack []string
+	// cache, programs, and stack are mutated during Load() and must be accessed under mu.
+	cache    map[string]starlark.StringDict
+	programs map[string]*compiledProgram
+	stack    []string
 }
 
 func newDependencyScriptLoader() *dependencyScriptLoader {
 	return &dependencyScriptLoader{
-		cache: make(map[string]starlark.StringDict),
+		cache:    make(map[string]starlark.StringDict),
+		programs: make(map[string]*compiledProgram),
 	}
 }
 
@@ -70,15 +72,14 @@ func (sl *dependencyScriptLoader) Load(s *Session, thread *starlark.Thread, scri
 
 	// Execute the script in an isolated session so it can't mutate the importer session state.
 	loadedSession := &Session{
-		rt:                       s.rt,
-		script:                   loadedScript,
-		additionalBuiltinModules: s.additionalBuiltinModules,
-		entrypoints:              make(map[string]*Entrypoint),
-		workflows:                make(map[string]*Workflow),
-		validation:               s.validation,
-		metadataValidation:       s.metadataValidation,
-		wctx:                     s.wctx,
-		depScriptLoader:          sl,
+		rt:                 s.rt,
+		script:             loadedScript,
+		entrypoints:        make(map[string]*Entrypoint),
+		workflows:          make(map[string]*Workflow),
+		validation:         s.validation,
+		metadataValidation: s.metadataValidation,
+		wctx:               s.wctx,
+		depScriptLoader:    sl,
 	}
 
 	if loadedSession.InWorkflow() {
@@ -87,12 +88,13 @@ func (sl *dependencyScriptLoader) Load(s *Session, thread *starlark.Thread, scri
 		loadedSession.logger = s.rt.logger.With("loaded_script", scriptName)
 	}
 
-	if err := loadedSession.executeGlobal(); err != nil {
+	if err := loadedSession.executeGlobal(false); err != nil {
 		return nil, err
 	}
 
 	sl.mu.Lock()
 	sl.cache[scriptName] = loadedSession.globals
+	sl.programs[scriptName] = loadedSession.program
 	sl.mu.Unlock()
 
 	return loadedSession.globals, nil

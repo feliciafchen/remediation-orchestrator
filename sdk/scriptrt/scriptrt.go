@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -91,6 +90,15 @@ type Runtime struct {
 	starTypes       map[string]*customStarType
 	starTypesByName map[string]*customStarType
 	mu              sync.RWMutex
+
+	programCache *programCache
+}
+
+func (rt *Runtime) programs() *programCache {
+	if rt.programCache != nil {
+		return rt.programCache
+	}
+	return sharedPrograms
 }
 
 // Session is a runtime session for a script.
@@ -98,11 +106,9 @@ type Session struct {
 	rt     *Runtime
 	logger *slog.Logger
 
-	script *Script
-
-	additionalBuiltinModules []Module
-	additionalNamedModules   map[string]Module
-	depScriptLoader          *dependencyScriptLoader
+	script          *Script
+	program         *compiledProgram
+	depScriptLoader *dependencyScriptLoader
 
 	execLock sync.Mutex
 
@@ -351,24 +357,6 @@ func addDocOnlyBuiltins(builtinModule *StarModule) {
 	builtinModule.Types["Result"] = MakeStarType("A value that represents either a successful value or an error value.", &Result{})
 }
 
-// parseScript parses a script and ensures it is valid.
-func parseScript(script *Script) error {
-	if _, err := fileOptions.Parse(script.Name, script.Contents, syntax.RetainComments); err != nil {
-		var reportErr error
-		var pErr syntax.Error
-		if errors.As(err, &pErr) {
-			splitScript := strings.Split(script.Contents, "\n")
-			reportErr = fmt.Errorf("error parsing script on line %d : %q, %w", pErr.Pos.Line, splitScript[pErr.Pos.Line-1], pErr)
-		} else {
-			reportErr = fmt.Errorf("error parsing script: %w", err)
-		}
-
-		return reportErr
-	}
-
-	return nil
-}
-
 func (rt *Runtime) ValidateScript(contents string) error {
 	script := &Script{
 		ID:             uuid.New(),
@@ -430,22 +418,8 @@ func WithMetadataValidationSession() SessionOption {
 	}
 }
 
-// WithAdditionalNamedModules adds named modules to the session that will be
-// available in addition to the runtime's named modules. These modules can
-// override runtime modules with the same name.
-func WithAdditionalNamedModules(modules map[string]Module) SessionOption {
-	return func(s *Session) {
-		s.additionalNamedModules = modules
-	}
-}
-
 // LoadScript creates a new runtime session for a script and loads its globals.
 func (rt *Runtime) LoadScript(script *Script, opts ...SessionOption) (*Session, error) {
-	err := parseScript(script)
-	if err != nil {
-		return nil, fmt.Errorf("error loading script: %w", err)
-	}
-
 	s := &Session{
 		rt:              rt,
 		script:          script,
@@ -464,7 +438,11 @@ func (rt *Runtime) LoadScript(script *Script, opts ...SessionOption) (*Session, 
 		s.logger = rt.logger.With("script_name", s.script.Name)
 	}
 
-	if err := s.executeGlobal(); err != nil {
+	if err := s.executeGlobal(true); err != nil {
+		var parseErr *scriptParseError
+		if errors.As(err, &parseErr) {
+			return nil, fmt.Errorf("error loading script: %w", formatParseError(script.Contents, parseErr.err))
+		}
 		return nil, fmt.Errorf("error executing script: %w", err)
 	}
 
@@ -475,11 +453,9 @@ func (s *Session) Runtime() *Runtime {
 	return s.rt
 }
 
-// ModuleLoaded includes session-specific modules when validating provider
-// references, including modules supplied only for configuration validation.
+// ModuleLoaded reports whether a named module is loaded on this session's runtime.
 func (s *Session) ModuleLoaded(name string) bool {
-	_, additional := s.additionalNamedModules[name]
-	return additional || s.rt.ModuleLoaded(name)
+	return s.rt.ModuleLoaded(name)
 }
 
 func (s *Session) Logger() *slog.Logger {
@@ -521,12 +497,16 @@ func (s *Session) DependencyScriptsList() []*Script {
 	return out
 }
 
-func (s *Session) executeGlobal() error {
+func (s *Session) executeGlobal(isRoot bool) error {
 	var err error
 	var globals starlark.StringDict
 
 	defer func() {
 		if s.wctx == nil || !temporal.IsCanceledError(s.wctx.Err()) {
+			return
+		}
+		var parseErr *scriptParseError
+		if isRoot && errors.As(err, &parseErr) {
 			return
 		}
 		s.cleanupAndError(err)
@@ -540,8 +520,27 @@ func (s *Session) executeGlobal() error {
 			return
 		}
 
+		var cp *compiledProgram
+		cp, err = s.rt.programs().getOrCompile(s.script.Name, s.script.Contents, builtIns)
+		if err != nil {
+			var parseErr *scriptParseError
+			if errors.As(err, &parseErr) {
+				if isRoot {
+					err = parseErr
+					return
+				}
+				err = parseErr.err
+			}
+			err = fmt.Errorf("couldn't exec file: %w", err)
+			return
+		}
+		s.program = cp
+
 		thread := s.getThread()
-		globals, err = starlark.ExecFileOptions(fileOptions, thread, s.script.Name, s.script.Contents, builtIns)
+		globals, err = cp.program.Init(thread, builtIns)
+		for _, v := range wfutil.Iterate(globals) {
+			v.Freeze()
+		}
 		if err != nil {
 			err = fmt.Errorf("couldn't exec file: %w", err)
 			return
@@ -549,6 +548,11 @@ func (s *Session) executeGlobal() error {
 	})
 	if recovered.AsError() != nil {
 		return s.cleanupAndError(fmt.Errorf("panic in scriptrt ExecuteGlobal: %w", recovered.AsError()))
+	}
+
+	var parseErr *scriptParseError
+	if isRoot && errors.As(err, &parseErr) {
+		return parseErr
 	}
 
 	if err = s.cleanupAndError(err); err != nil {
@@ -567,7 +571,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 	s.rt.moduleMu.RLock()
 	defer s.rt.moduleMu.RUnlock()
 
-	for _, m := range append(s.rt.builtinModules, s.additionalBuiltinModules...) {
+	for _, m := range s.rt.builtinModules {
 		constructed := m.ToStarDict(s, s.logger)
 		for name, val := range wfutil.Iterate(constructed) {
 			starVal, err := val.ToStarValue(s.rt, name)
@@ -578,21 +582,7 @@ func (s *Session) constructBuiltIns() (starlark.StringDict, error) {
 		}
 	}
 
-	// Combine runtime and session-level modules (session-level can override runtime)
-	allNamedModules := maps.Clone(s.rt.namedModules)
-	maps.Copy(allNamedModules, s.additionalNamedModules)
-
-	// Register star types for session-level modules so their custom types
-	// can be converted to/from Starlark values.
-	for moduleName, module := range wfutil.Iterate(s.additionalNamedModules) {
-		if hasStarTypes, ok := module.(HasStarTypes); ok {
-			for _, starType := range hasStarTypes.StarTypes() {
-				s.rt.registerStarType(moduleName, starType)
-			}
-		}
-	}
-
-	for moduleName, module := range wfutil.Iterate(allNamedModules) {
+	for moduleName, module := range wfutil.Iterate(s.rt.namedModules) {
 		constructed := module.ToStarDict(s, s.logger)
 		starDict := starlark.StringDict{}
 
